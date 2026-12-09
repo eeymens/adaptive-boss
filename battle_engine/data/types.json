@@ -1,0 +1,36 @@
+{
+  "names": {
+    "ates": "Ateş",
+    "su": "Su",
+    "doga": "Doğa",
+    "simsek": "Şimşek",
+    "toprak": "Toprak",
+    "hava": "Hava",
+    "buz": "Buz",
+    "metal": "Metal",
+    "zehir": "Zehir",
+    "dovus": "Dövüş",
+    "psisik": "Psişik",
+    "hayalet": "Hayalet",
+    "isik": "Işık",
+    "karanlik": "Karanlık",
+    "ejder": "Ejder"
+  },
+  "chart": {
+    "ates":     {"strong": ["doga", "buz", "metal"], "weak": ["su", "ates", "toprak", "ejder"], "immune": []},
+    "su":       {"strong": ["ates", "toprak"], "weak": ["su", "doga", "ejder"], "immune": []},
+    "doga":     {"strong": ["su", "toprak"], "weak": ["ates", "doga", "hava", "zehir", "metal", "ejder"], "immune": []},
+    "simsek":   {"strong": ["su", "hava"], "weak": ["doga", "simsek", "ejder"], "immune": ["toprak"]},
+    "toprak":   {"strong": ["ates", "simsek", "zehir", "metal"], "weak": ["doga"], "immune": ["hava"]},
+    "hava":     {"strong": ["doga", "dovus"], "weak": ["simsek", "metal"], "immune": []},
+    "buz":      {"strong": ["doga", "toprak", "hava", "ejder"], "weak": ["ates", "su", "buz", "metal"], "immune": []},
+    "metal":    {"strong": ["buz", "isik"], "weak": ["ates", "su", "simsek", "metal"], "immune": []},
+    "zehir":    {"strong": ["doga", "isik"], "weak": ["zehir", "toprak", "hayalet"], "immune": ["metal"]},
+    "dovus":    {"strong": ["buz", "metal", "karanlik"], "weak": ["zehir", "hava", "psisik", "isik"], "immune": ["hayalet"]},
+    "psisik":   {"strong": ["dovus", "zehir"], "weak": ["psisik", "metal"], "immune": ["karanlik"]},
+    "hayalet":  {"strong": ["psisik", "hayalet"], "weak": ["karanlik", "isik"], "immune": []},
+    "isik":     {"strong": ["hayalet", "karanlik", "ejder"], "weak": ["ates", "zehir", "metal", "isik"], "immune": []},
+    "karanlik": {"strong": ["psisik", "hayalet"], "weak": ["dovus", "karanlik", "isik"], "immune": []},
+    "ejder":    {"strong": ["ejder"], "weak": ["metal"], "immune": ["isik"]}
+  }
+}

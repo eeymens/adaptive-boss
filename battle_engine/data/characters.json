@@ -1,0 +1,36 @@
+{
+  "passives": {
+    "kozlenme": "Közlenme: HP %33 altındayken Ateş hamleleri ×1.3",
+    "akiskan": "Akışkan: değiştirerek girdiği tur aldığı hasar ×0.75",
+    "fotosentez": "Fotosentez: tur sonunda %4 iyileşir",
+    "statik": "Statik: Hızlı hamlelerin %20 Sersem şansı",
+    "saglam_zemin": "Sağlam Zemin: tam candayken tek vuruşla düşmez",
+    "ruzgarla_gelen": "Rüzgarla Gelen: değiştirerek girince SPD +1",
+    "soguk_kanli": "Soğuk Kanlı: Donmuş veya yavaşlamış hedefe ×1.25",
+    "zirh": "Zırh: kritik vuruş yemez",
+    "bulasici": "Bulaşıcı: zehirlediği hedef iyileşemez",
+    "ofke": "Öfke: hasar yedikçe ATK +1 (en fazla +2)",
+    "ongoru": "Öngörü: boss'un niyet sinyalinde hamlenin türü de görünür",
+    "sizma": "Sızma: Koruma'yı %50 delerek geçer",
+    "kutsanma": "Kutsanma: Şafak'tan değişip giren karakter %10 iyileşir",
+    "firsatci": "Fırsatçı: durumu olan hedefe ×1.3",
+    "ejder_kani": "Ejder Kanı: durum etkilerine %50 direnç"
+  },
+  "characters": [
+    {"id": "kor",     "name": "Kor",     "type": "ates",     "role": "Süpürücü",          "hp": 85,  "atk": 110, "def": 65,  "spd": 100, "passive": "kozlenme",       "moves": ["kivilcim", "alev_dalgasi", "guc_topla", "volkan"]},
+    {"id": "dalga",   "name": "Dalga",   "type": "su",       "role": "Kombo / Pivot",     "hp": 100, "atk": 80,  "def": 90,  "spd": 90,  "passive": "akiskan",        "moves": ["su_sicratma", "gelgit", "arinma_yagmuru", "tsunami"]},
+    {"id": "filiz",   "name": "Filiz",   "type": "doga",     "role": "Duvar",             "hp": 120, "atk": 70,  "def": 100, "spd": 70,  "passive": "fotosentez",     "moves": ["yaprak_bicagi", "sarmasik", "ozsu", "diken_kalkani"]},
+    {"id": "volt",    "name": "Volt",    "type": "simsek",   "role": "Hızlı bitirici",    "hp": 70,  "atk": 110, "def": 55,  "spd": 125, "passive": "statik",         "moves": ["sok", "yildirim_hucumu", "sarj", "gok_gurultusu"]},
+    {"id": "hoyuk",   "name": "Höyük",   "type": "toprak",   "role": "Tank / ağır vurucu","hp": 125, "atk": 105, "def": 105, "spd": 25,  "passive": "saglam_zemin",   "moves": ["tas_atisi", "camur_seli", "kum_kalesi", "deprem"]},
+    {"id": "esinti",  "name": "Esinti",  "type": "hava",     "role": "Pivot",             "hp": 80,  "atk": 90,  "def": 70,  "spd": 120, "passive": "ruzgarla_gelen", "moves": ["esinti_darbesi", "ruzgar_kesigi", "kuyruk_ruzgari", "hortum"]},
+    {"id": "ayaz",    "name": "Ayaz",    "type": "buz",      "role": "Kontrol",           "hp": 95,  "atk": 95,  "def": 85,  "spd": 85,  "passive": "soguk_kanli",    "moves": ["buz_parcasi", "dondurucu_nefes", "buz_duvari", "cig"]},
+    {"id": "celik",   "name": "Çelik",   "type": "metal",    "role": "Tank",              "hp": 100, "atk": 85,  "def": 130, "spd": 45,  "passive": "zirh",           "moves": ["demir_yumruk", "paslandir", "ayna_zirh", "celik_kafa"]},
+    {"id": "akrep",   "name": "Akrep",   "type": "zehir",    "role": "Duvar (stall)",     "hp": 100, "atk": 80,  "def": 95,  "spd": 85,  "passive": "bulasici",       "moves": ["zehir_ignesi", "toksin", "asit", "panzehir"]},
+    {"id": "pence",   "name": "Pençe",   "type": "dovus",    "role": "Süpürücü",          "hp": 95,  "atk": 120, "def": 80,  "spd": 65,  "passive": "ofke",           "moves": ["darbe", "karsi_saldiri", "odaklan", "kemik_kiran"]},
+    {"id": "medyum",  "name": "Medyum",  "type": "psisik",   "role": "Kontrol / okuyucu", "hp": 85,  "atk": 100, "def": 75,  "spd": 100, "passive": "ongoru",         "moves": ["zihin_dalgasi", "kafa_karistir", "telekinez_kalkani", "psi_patlamasi"]},
+    {"id": "hortlak", "name": "Hortlak", "type": "hayalet",  "role": "Duvar kırıcı",      "hp": 80,  "atk": 105, "def": 70,  "spd": 105, "passive": "sizma",          "moves": ["urpertme", "korkut", "ruh_emme", "kabus"]},
+    {"id": "safak",   "name": "Şafak",   "type": "isik",     "role": "Destek / şifacı",   "hp": 105, "atk": 85,  "def": 90,  "spd": 80,  "passive": "kutsanma",       "moves": ["isin", "kor_edici_parlama", "sifa_isigi", "gunes_mizragi"]},
+    {"id": "gece",    "name": "Gece",    "type": "karanlik", "role": "Fırsatçı",          "hp": 85,  "atk": 110, "def": 70,  "spd": 95,  "passive": "firsatci",       "moves": ["isirik", "pusu", "golge_ortusu", "karanlik_darbe"]},
+    {"id": "kadim",   "name": "Kadim",   "type": "ejder",    "role": "Her işi yapan",     "hp": 105, "atk": 110, "def": 90,  "spd": 85,  "passive": "ejder_kani",     "moves": ["ejder_pencesi", "ejder_nefesi", "ejder_dansi", "kiyamet"]}
+  ]
+}

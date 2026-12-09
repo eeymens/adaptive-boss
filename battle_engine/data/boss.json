@@ -1,0 +1,13 @@
+{
+  "id": "yanki",
+  "name": "Yankı",
+  "type": "psisik",
+  "hp": 650,
+  "atk": 100,
+  "def": 95,
+  "spd": 80,
+  "max_energy": 12,
+  "moves": ["yanki_vurusu", "tahmin_vurusu", "delici_vurus", "agir_cokus", "arinma_dalgasi", "iyilesme_engeli", "temizleme", "diken_tuzagi"],
+  "shell": {"energy": 3, "cooldown": 3, "min_phase": 2},
+  "phases": [{"phase": 1, "above": 0.6}, {"phase": 2, "above": 0.25}, {"phase": 3, "above": 0.0}]
+}

@@ -1,0 +1,91 @@
+{
+  "_comment": "category: hafif | normal | hizli | agir | destek | kontrol | koruma. Missing power/energy/priority fall back to category defaults in data.py. type 'boss' = the boss's current type.",
+  "moves": [
+    {"id": "kivilcim",          "name": "Kıvılcım",           "type": "ates",     "category": "hafif"},
+    {"id": "alev_dalgasi",      "name": "Alev Dalgası",       "type": "ates",     "category": "normal",  "effects": [{"kind": "status", "status": "yanik", "chance": 0.3}]},
+    {"id": "guc_topla",         "name": "Güç Topla",          "type": "ates",     "category": "destek",  "energy": 2, "effects": [{"kind": "stage", "stat": "atk", "delta": 2, "target": "self"}]},
+    {"id": "volkan",            "name": "Volkan",             "type": "ates",     "category": "agir"},
+
+    {"id": "su_sicratma",       "name": "Su Sıçratma",        "type": "su",       "category": "hafif",   "effects": [{"kind": "mark", "mark": "islak"}]},
+    {"id": "gelgit",            "name": "Gelgit",             "type": "su",       "category": "normal"},
+    {"id": "arinma_yagmuru",    "name": "Arınma Yağmuru",     "type": "su",       "category": "destek",  "energy": 2, "effects": [{"kind": "cleanse"}, {"kind": "heal", "fraction": 0.15}]},
+    {"id": "tsunami",           "name": "Tsunami",            "type": "su",       "category": "agir"},
+
+    {"id": "yaprak_bicagi",     "name": "Yaprak Bıçağı",      "type": "doga",     "category": "hafif"},
+    {"id": "sarmasik",          "name": "Sarmaşık",           "type": "doga",     "category": "kontrol", "energy": 2, "effects": [{"kind": "mark", "mark": "kok"}]},
+    {"id": "ozsu",              "name": "Özsu",               "type": "doga",     "category": "destek",  "energy": 3, "effects": [{"kind": "heal", "fraction": 0.35}]},
+    {"id": "diken_kalkani",     "name": "Diken Kalkanı",      "type": "doga",     "category": "koruma",  "effects": [{"kind": "thorns", "fraction": 0.08}]},
+
+    {"id": "sok",               "name": "Şok",                "type": "simsek",   "category": "hafif"},
+    {"id": "yildirim_hucumu",   "name": "Yıldırım Hücumu",    "type": "simsek",   "category": "hizli"},
+    {"id": "sarj",              "name": "Şarj",               "type": "simsek",   "category": "destek",  "energy": 2, "effects": [{"kind": "charge"}]},
+    {"id": "gok_gurultusu",     "name": "Gök Gürültüsü",      "type": "simsek",   "category": "agir",    "effects": [{"kind": "status", "status": "sersem", "chance": 0.3}]},
+
+    {"id": "tas_atisi",         "name": "Taş Atışı",          "type": "toprak",   "category": "hafif"},
+    {"id": "camur_seli",        "name": "Çamur Seli",         "type": "toprak",   "category": "kontrol", "energy": 2, "effects": [{"kind": "stage", "stat": "spd", "delta": -2, "target": "foe"}]},
+    {"id": "kum_kalesi",        "name": "Kum Kalesi",         "type": "toprak",   "category": "destek",  "energy": 2, "effects": [{"kind": "stage", "stat": "def", "delta": 2, "target": "self"}]},
+    {"id": "deprem",            "name": "Deprem",             "type": "toprak",   "category": "agir",    "power": 120},
+
+    {"id": "esinti_darbesi",    "name": "Esinti Darbesi",     "type": "hava",     "category": "hafif"},
+    {"id": "ruzgar_kesigi",     "name": "Rüzgar Kesiği",      "type": "hava",     "category": "hizli"},
+    {"id": "kuyruk_ruzgari",    "name": "Kuyruk Rüzgarı",     "type": "hava",     "category": "destek",  "energy": 3, "effects": [{"kind": "tailwind", "turns": 3}]},
+    {"id": "hortum",            "name": "Hortum",             "type": "hava",     "category": "agir"},
+
+    {"id": "buz_parcasi",       "name": "Buz Parçası",        "type": "buz",      "category": "hafif"},
+    {"id": "dondurucu_nefes",   "name": "Dondurucu Nefes",    "type": "buz",      "category": "kontrol", "energy": 3, "effects": [{"kind": "status", "status": "donmus", "chance": 0.25}]},
+    {"id": "buz_duvari",        "name": "Buz Duvarı",         "type": "buz",      "category": "koruma",  "effects": [{"kind": "stage", "stat": "def", "delta": 1, "target": "self"}]},
+    {"id": "cig",               "name": "Çığ",                "type": "buz",      "category": "agir"},
+
+    {"id": "demir_yumruk",      "name": "Demir Yumruk",       "type": "metal",    "category": "hafif"},
+    {"id": "paslandir",         "name": "Paslandır",          "type": "metal",    "category": "kontrol", "energy": 2, "effects": [{"kind": "stage", "stat": "def", "delta": -1, "target": "foe"}]},
+    {"id": "ayna_zirh",         "name": "Ayna Zırh",          "type": "metal",    "category": "koruma",  "effects": [{"kind": "reflect", "fraction": 0.3}]},
+    {"id": "celik_kafa",        "name": "Çelik Kafa",         "type": "metal",    "category": "agir"},
+
+    {"id": "zehir_ignesi",      "name": "Zehir İğnesi",       "type": "zehir",    "category": "hafif",   "effects": [{"kind": "status", "status": "zehir", "chance": 0.3}]},
+    {"id": "toksin",            "name": "Toksin",             "type": "zehir",    "category": "kontrol", "energy": 2, "effects": [{"kind": "status", "status": "zehir", "chance": 1.0}]},
+    {"id": "asit",              "name": "Asit",               "type": "zehir",    "category": "normal",  "effects": [{"kind": "stage", "stat": "def", "delta": -1, "target": "foe"}]},
+    {"id": "panzehir",          "name": "Panzehir",           "type": "zehir",    "category": "destek",  "energy": 2, "effects": [{"kind": "cleanse"}, {"kind": "heal", "fraction": 0.2}]},
+
+    {"id": "darbe",             "name": "Darbe",              "type": "dovus",    "category": "hafif"},
+    {"id": "karsi_saldiri",     "name": "Karşı Saldırı",      "type": "dovus",    "category": "normal",  "power": 0, "priority": -1, "effects": [{"kind": "counter", "multiplier": 1.5}]},
+    {"id": "odaklan",           "name": "Odaklan",            "type": "dovus",    "category": "destek",  "energy": 2, "effects": [{"kind": "focus"}, {"kind": "stage", "stat": "atk", "delta": 2, "target": "self"}]},
+    {"id": "kemik_kiran",       "name": "Kemik Kıran",        "type": "dovus",    "category": "agir",    "effects": [{"kind": "ignore_def_boost"}]},
+
+    {"id": "zihin_dalgasi",     "name": "Zihin Dalgası",      "type": "psisik",   "category": "hafif"},
+    {"id": "kafa_karistir",     "name": "Kafa Karıştır",      "type": "psisik",   "category": "kontrol", "energy": 3, "effects": [{"kind": "status", "status": "kafa", "chance": 1.0}]},
+    {"id": "telekinez_kalkani", "name": "Telekinez Kalkanı",  "type": "psisik",   "category": "koruma"},
+    {"id": "psi_patlamasi",     "name": "Psi Patlaması",      "type": "psisik",   "category": "agir"},
+
+    {"id": "urpertme",          "name": "Ürpertme",           "type": "hayalet",  "category": "hafif"},
+    {"id": "korkut",            "name": "Korkut",             "type": "hayalet",  "category": "kontrol", "energy": 2, "effects": [{"kind": "status", "status": "korku", "chance": 1.0}]},
+    {"id": "ruh_emme",          "name": "Ruh Emme",           "type": "hayalet",  "category": "normal",  "effects": [{"kind": "drain", "fraction": 0.5}]},
+    {"id": "kabus",             "name": "Kâbus",              "type": "hayalet",  "category": "agir"},
+
+    {"id": "isin",              "name": "Işın",               "type": "isik",     "category": "hafif"},
+    {"id": "kor_edici_parlama", "name": "Kör Edici Parlama",  "type": "isik",     "category": "kontrol", "energy": 2, "effects": [{"kind": "stage", "stat": "atk", "delta": -1, "target": "foe"}, {"kind": "stage", "stat": "spd", "delta": -1, "target": "foe"}]},
+    {"id": "sifa_isigi",        "name": "Şifa Işığı",         "type": "isik",     "category": "destek",  "energy": 3, "effects": [{"kind": "heal", "fraction": 0.4}]},
+    {"id": "gunes_mizragi",     "name": "Güneş Mızrağı",      "type": "isik",     "category": "agir"},
+
+    {"id": "isirik",            "name": "Isırık",             "type": "karanlik", "category": "hafif"},
+    {"id": "pusu",              "name": "Pusu",               "type": "karanlik", "category": "hizli",   "power": 80, "effects": [{"kind": "ambush"}]},
+    {"id": "golge_ortusu",      "name": "Gölge Örtüsü",       "type": "karanlik", "category": "kontrol", "energy": 2, "effects": [{"kind": "mark", "mark": "golge"}]},
+    {"id": "karanlik_darbe",    "name": "Karanlık Darbe",     "type": "karanlik", "category": "agir"},
+
+    {"id": "ejder_pencesi",     "name": "Ejder Pençesi",      "type": "ejder",    "category": "hafif"},
+    {"id": "ejder_nefesi",      "name": "Ejder Nefesi",       "type": "ejder",    "category": "normal",  "effects": [{"kind": "status", "status": "sersem", "chance": 0.2}]},
+    {"id": "ejder_dansi",       "name": "Ejder Dansı",        "type": "ejder",    "category": "destek",  "energy": 3, "effects": [{"kind": "stage", "stat": "atk", "delta": 1, "target": "self"}, {"kind": "stage", "stat": "spd", "delta": 1, "target": "self"}]},
+    {"id": "kiyamet",           "name": "Kıyamet",            "type": "ejder",    "category": "agir",    "power": 130, "effects": [{"kind": "recharge"}]},
+
+    {"id": "kalkan",            "name": "Kalkan",             "type": "none",     "category": "koruma"},
+    {"id": "dinlen",            "name": "Dinlen",             "type": "none",     "category": "destek",  "energy": 0, "effects": [{"kind": "gain_energy", "amount": 3}]},
+
+    {"id": "yanki_vurusu",      "name": "Yankı Vuruşu",       "type": "boss",     "category": "hafif",   "power": 50, "intent": "saldiri"},
+    {"id": "tahmin_vurusu",     "name": "Tahmin Vuruşu",      "type": "boss",     "category": "normal",  "intent": "saldiri", "effects": [{"kind": "punish_switch", "multiplier": 1.5}]},
+    {"id": "delici_vurus",      "name": "Delici Vuruş",       "type": "boss",     "category": "normal",  "power": 60, "energy": 3, "intent": "saldiri", "effects": [{"kind": "pierce_protect"}]},
+    {"id": "agir_cokus",        "name": "Ağır Çöküş",         "type": "boss",     "category": "agir",    "power": 120, "energy": 5, "intent": "agir", "min_phase": 2},
+    {"id": "arinma_dalgasi",    "name": "Arınma Dalgası",     "type": "none",     "category": "kontrol", "energy": 2, "priority": 1, "intent": "kontrol", "effects": [{"kind": "clear_foe_boosts"}]},
+    {"id": "iyilesme_engeli",   "name": "İyileşme Engeli",    "type": "none",     "category": "kontrol", "energy": 2, "intent": "kontrol", "effects": [{"kind": "heal_block", "turns": 3}]},
+    {"id": "temizleme",         "name": "Temizleme",          "type": "none",     "category": "destek",  "energy": 2, "intent": "destek", "effects": [{"kind": "cleanse"}]},
+    {"id": "diken_tuzagi",      "name": "Diken Tuzağı",       "type": "none",     "category": "kontrol", "energy": 3, "intent": "kontrol", "effects": [{"kind": "spikes", "turns": 5}]}
+  ]
+}
