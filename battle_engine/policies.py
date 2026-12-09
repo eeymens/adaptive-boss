@@ -139,18 +139,28 @@ class TrainedBoss:
 
     It rebuilds the env observation from the battle (see envs.boss_env.build_observation)
     and masks the network's output with `legal`. Needs sb3-contrib at runtime only.
+
+    use_oracle=True is for the Experiment 2 oracle models only (an upper-bound measurement,
+    never used in the game): the observation then includes the opponent's true current
+    strategy, so the opponent bot must be passed in with set_opponent() before each battle.
     """
 
     def __init__(self, model_path, use_player_model: bool = True, deterministic: bool = True,
-                 max_turns: int = 100, device: str = "cpu"):
+                 max_turns: int = 100, device: str = "cpu", use_oracle: bool = False):
         from sb3_contrib import MaskablePPO  # lazy: the engine itself has no ML dependency
 
         self.model = MaskablePPO.load(str(model_path), device=device)
         self.use_player_model = use_player_model
+        self.use_oracle = use_oracle
+        self.opponent = None
         self.deterministic = deterministic
         self.max_turns = max_turns
         self._actions = None
         self._data = None
+
+    def set_opponent(self, player):
+        """The player bot of the next battle (read only when use_oracle=True)."""
+        self.opponent = player
 
     def _setup(self, data):
         from .envs.boss_env import boss_action_list
@@ -166,9 +176,16 @@ class TrainedBoss:
 
         if self._data is not battle.data:
             self._setup(battle.data)
+        oracle = None
+        if getattr(self, "use_oracle", False):
+            from .envs.boss_env import oracle_features
+
+            if self.opponent is None:
+                raise RuntimeError("oracle boss: call set_opponent(player_bot) before the battle")
+            oracle = oracle_features(self.opponent)
         # begin_turn() has already incremented battle.turn; the env observed it before that.
         obs = build_observation(battle, battle.data, use_player_model=self.use_player_model,
-                                max_turns=self.max_turns, turn=battle.turn - 1)
+                                max_turns=self.max_turns, turn=battle.turn - 1, oracle=oracle)
         mask = np.zeros(len(self._actions), dtype=bool)
         for a in legal:
             mask[self._index[a]] = True

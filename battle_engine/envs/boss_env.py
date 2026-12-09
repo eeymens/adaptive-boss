@@ -21,7 +21,7 @@ import numpy as np
 from gymnasium import spaces
 
 from .. import player_model
-from ..bots import ARCHETYPES
+from ..bots import ARCHETYPES, MIXABLE, ArchetypeBot, MixedBot, SwitchingBot
 from ..data import load_data
 from ..engine import Battle
 from ..models import ShellChange, UseMove
@@ -48,13 +48,42 @@ def boss_action_list(data) -> list:
     return [UseMove(m) for m in data.boss.moves] + [ShellChange(t) for t in data.types]
 
 
-def observation_size(data) -> int:
+# Oracle observation (Experiment 2 upper bound, never used in the game): the opponent's
+# true current strategy, appended after the player-model block.
+ORACLE_CLASSES = ("supurucu", "duvar", "pivot", "kombo", "kontrol", "greedy", "random")
+
+
+def observation_size(data, use_oracle: bool = False) -> int:
     nt, ns = len(data.types), len(data.species)
     boss = 1 + 1 + nt + 3 + len(STATUSES) + 1 + len(MARKS) + 3 + 1 + len(STATUSES)
     hero = 1 + ns + nt + 3 + len(STATUSES) + 1 + len(MARKS) + 4
     bench = 2 * (1 + 1 + nt)
     glob = 5
-    return boss + hero + bench + glob + player_model.N_FEATURES
+    return boss + hero + bench + glob + player_model.N_FEATURES + (len(ORACLE_CLASSES) if use_oracle else 0)
+
+
+def oracle_features(player) -> np.ndarray:
+    """One-hot of the strategy the opponent is playing right now.
+
+    Single-archetype bots, GreedyPlayer and RandomPolicy are constant. SwitchingBot reports
+    the archetype of its latest decision (A before its first one), so the switch shows up
+    one turn after it happens. MixedBot reports its mixture (p on A, 1 - p on B): the
+    per-turn coin is flipped after the boss observes, so nothing more is knowable.
+    """
+    out = np.zeros(len(ORACLE_CLASSES), dtype=np.float32)
+    if hasattr(player, "archetype_weights"):
+        weights = player.archetype_weights()
+    elif isinstance(player, ArchetypeBot):
+        weights = {player.name: 1.0}
+    elif isinstance(player, GreedyPlayer):
+        weights = {"greedy": 1.0}
+    elif isinstance(player, RandomPolicy):
+        weights = {"random": 1.0}
+    else:
+        raise TypeError(f"no oracle label for {type(player).__name__}")
+    for k, v in weights.items():
+        out[ORACLE_CLASSES.index(k)] = v
+    return out
 
 
 def _onehot(value, options) -> list[float]:
@@ -67,7 +96,7 @@ def _status_block(c) -> list[float]:
 
 
 def build_observation(b, data, *, use_player_model: bool = True, max_turns: int = 100,
-                      turn: int | None = None) -> np.ndarray:
+                      turn: int | None = None, oracle: np.ndarray | None = None) -> np.ndarray:
     """The env observation for battle `b`. `turn` overrides b.turn: Battle.begin_turn
     increments the counter before asking the boss policy, so a policy called from
     inside the engine passes b.turn - 1 to match what the env showed the agent."""
@@ -100,8 +129,10 @@ def build_observation(b, data, *, use_player_model: bool = True, max_turns: int 
           min(turn, max_turns) / max_turns]
     # player model (zeros in the ablation)
     pm = player_model.features(b) if use_player_model else np.zeros(player_model.N_FEATURES)
-    obs = np.concatenate([np.asarray(v, dtype=np.float32), pm.astype(np.float32)])
-    return np.clip(obs, -1.0, 1.0)
+    parts = [np.asarray(v, dtype=np.float32), pm.astype(np.float32)]
+    if oracle is not None:   # oracle variant only; absent by default, so the obs is unchanged
+        parts.append(np.asarray(oracle, dtype=np.float32))
+    return np.clip(np.concatenate(parts), -1.0, 1.0)
 
 
 @dataclass(frozen=True)
@@ -121,6 +152,44 @@ def default_opponents() -> list[Opponent]:
     opps += [Opponent("greedy_rastgele", GreedyPlayer, None, 1.0),
              Opponent("random_rastgele", RandomPolicy, None, 0.5)]
     return opps
+
+
+# ---- Experiment 2 opponent pools ---------------------------------------------------
+# All ordered pairs of the four mixable archetypes (12). HELD_OUT_PAIRS are never seen in
+# training, in either form (switching or mixed), in that order. Each archetype appears
+# once as A and once as B among them. Fixed list; documented in the README.
+HELD_OUT_PAIRS = (("duvar", "supurucu"), ("supurucu", "pivot"), ("pivot", "kontrol"), ("kontrol", "duvar"))
+ALL_PAIRS = tuple((a, b) for a in MIXABLE for b in MIXABLE if a != b)
+TRAIN_PAIRS = tuple(p for p in ALL_PAIRS if p not in HELD_OUT_PAIRS)
+MIX_P = 0.7
+NONSTATIONARY_WEIGHT = 0.5
+
+
+def _switching(a, b, weight=NONSTATIONARY_WEIGHT):
+    return Opponent(f"switch_{a}_{b}", lambda a=a, b=b: SwitchingBot(a, b), None, weight)
+
+
+def _mixed(a, b, weight=NONSTATIONARY_WEIGHT):
+    return Opponent(f"mix_{a}_{b}", lambda a=a, b=b: MixedBot(a, b, MIX_P), None, weight)
+
+
+def nonstationary_opponents(pairs) -> list[Opponent]:
+    return [_switching(a, b) for a, b in pairs] + [_mixed(a, b) for a, b in pairs]
+
+
+def train_opponents() -> list[Opponent]:
+    """TRAIN pool: the default pool + switching/mixed bots for the 8 training pairs."""
+    return default_opponents() + nonstationary_opponents(TRAIN_PAIRS)
+
+
+def heldout_opponents() -> list[Opponent]:
+    """HELD-OUT pool: switching/mixed bots for the 4 pairs never trained on."""
+    return nonstationary_opponents(HELD_OUT_PAIRS)
+
+
+def opponent_pool(name: str) -> list[Opponent]:
+    return {"default": default_opponents, "train": train_opponents,
+            "heldout": heldout_opponents}[name]()
 
 
 class _ExternalBoss:
@@ -144,10 +213,12 @@ class BossEnv(gym.Env):
     metadata = {"render_modes": ["ansi"]}
 
     def __init__(self, opponents: list[Opponent] | None = None, *, use_player_model: bool = True,
-                 max_turns: int = 100, render_mode: str | None = None, data=None):
+                 use_oracle: bool = False, max_turns: int = 100, render_mode: str | None = None,
+                 data=None):
         self.data = data or load_data()
         self.opponents = opponents or default_opponents()
         self.use_player_model = use_player_model
+        self.use_oracle = use_oracle
         self.max_turns = max_turns
         self.render_mode = render_mode
 
@@ -171,7 +242,7 @@ class BossEnv(gym.Env):
 
     @property
     def obs_size(self) -> int:
-        return observation_size(self.data)
+        return observation_size(self.data, self.use_oracle)
 
     # ---- gym API --------------------------------------------------------------
 
@@ -249,10 +320,12 @@ class BossEnv(gym.Env):
         return sum(max(h.hp, 0) for h in team) / sum(h.max_hp for h in team)
 
     def _obs(self) -> np.ndarray:
+        oracle = oracle_features(self.player) if self.use_oracle else None
         return build_observation(self.battle, self.data, use_player_model=self.use_player_model,
-                                 max_turns=self.max_turns)
+                                 max_turns=self.max_turns, oracle=oracle)
 
     def _info(self) -> dict:
         b = self.battle
         return {"action_mask": self.action_masks(), "turn": b.turn, "winner": b.winner,
-                "opponent": self.opponent.name, "team": [h.id for h in b.team]}
+                "opponent": self.opponent.name, "team": [h.id for h in b.team],
+                "archetype": getattr(self.player, "archetype", None)}
