@@ -26,7 +26,7 @@ The full design doc (mechanics, archetypes, AI plan) is kept separately. The dat
 
 ```bash
 pip install -r requirements.txt   # gymnasium + numpy (the engine alone needs nothing)
-python -m pytest            # 48 tests
+python -m pytest            # 68 tests
 python -m battle_engine.balance --n 400                            # archetype × boss matrix
 python -m battle_engine.cli --team kor dalga filiz --boss greedy   # play in the terminal
 python -m battle_engine.sim --n 1000 --player greedy --boss greedy # batch simulation
@@ -180,6 +180,112 @@ Share of boss actions, averaged over seeds (`results/action_dist.csv`):
 - Evaluation uses the env's 100-turn cut-off (draw = not a player win; draws are rare). `balance.py` uses 200.
 - `runs/` (TensorBoard) and `logs/` are not committed. The 6 models (2.5 MB each) are in `models/`.
 
+## Experiment 2: non-stationary opponents
+
+Experiment 1 found no measurable gain from the player model, and the opponents were the likely reason: each bot played one fixed strategy for the whole fight, and its team gave that strategy away. This experiment builds opponents where knowing the player should matter, and repeats the ablation with an **oracle** upper bound. Game data, rules, balance values and the reward were not changed, and neither were the PPO hyperparameters.
+
+### Opponents
+
+New bots in `battle_engine/bots.py` (the existing bots are unchanged). They always play a **random team**, so the team does not give the strategy away. Combo is excluded because it needs its own moveset. Each bot keeps the strategy it is currently playing in `.archetype`.
+
+- **`SwitchingBot(A, B)`** plays archetype A and switches to B for good at a random turn in [4, 12]. The turn is drawn from the battle's rng on the first decision, so the same seed always gives the same switch turn.
+- **`MixedBot(A, B, p)`** plays A's decision with probability p and B's otherwise, every turn. Experiment 2 uses p = 0.7.
+
+The archetypes that can be mixed are supurucu, duvar, pivot and kontrol, which gives 12 ordered pairs. The split is a fixed list in `battle_engine/envs/boss_env.py`:
+
+| Pool | Pairs (A → B) | Opponents |
+|---|---|---|
+| **HELD-OUT** (never trained on, in either form, in this order) | duvar→supurucu, supurucu→pivot, pivot→kontrol, kontrol→duvar | 4 switching + 4 mixed |
+| **TRAIN** (added to the Experiment 1 pool) | supurucu→duvar, supurucu→kontrol, duvar→pivot, duvar→kontrol, pivot→supurucu, pivot→duvar, kontrol→supurucu, kontrol→pivot | 8 switching + 8 mixed, weight 0.5 each |
+
+The TRAIN pool is the 12 Experiment 1 opponents (total weight 8.5) plus these 16 (total weight 8), so about half of the training fights are non-stationary. In every held-out pair each archetype is A once and B once. The reverse of a held-out pair (e.g. supurucu→duvar) is in TRAIN, because order counts.
+
+### Oracle
+
+`BossEnv(use_oracle=True)` appends a 7-dim vector of the opponent's true current strategy (supurucu, duvar, pivot, kombo, kontrol, greedy, random) after the player-model block. It is an upper-bound measurement and is never used in the game. It is off by default, and then the observation is byte-identical to Experiment 1. `tests/test_oracle_and_pools.py` checks this against a golden file recorded with the old code. `TrainedBoss(..., use_oracle=True)` supports it through `set_opponent(player)`.
+
+- For single-strategy bots the vector is a constant one-hot.
+- For `SwitchingBot` it shows the archetype of the latest decision. The switch therefore appears one turn after it happens, because the boss observes before the player chooses.
+- For `MixedBot` it shows the mixture (0.7 on A, 0.3 on B). The per-turn coin is flipped after the boss observes, so nothing more can be known.
+
+### Setup
+
+MaskablePPO with exactly the Experiment 1 settings: 2 envs, MLP [256, 256], lr 3e-4, n_steps 1024/env, batch 2048, 10 epochs, γ 0.99, λ 0.95, entropy 0.01, clip 0.2. **9 runs**: off (zeros for the player model), on (player model v0) and oracle (player model v0 + oracle), × seeds 0, 1, 2, 1M steps each, on the TRAIN pool. Each run took ~20 min on 2 cores, including evaluation every 100k steps against all 36 opponents (50 battles each). Before the main runs, a 50k-step check run per variant confirmed that the curves rise and that nothing crashes.
+
+```bash
+python -m training.train --variant oracle --seed 0            # -> models/exp2_oracle_s0.zip
+python -m training.evaluate --exp2 --n 400 --workers 2        # -> results/exp2_*.csv/.md
+python -m training.plots                                      # -> results/exp2_*.png
+```
+
+The evaluation plays 400 battles per (boss, opponent) cell, and battle *i* uses the same seed and team for every boss. It covers Greedy, Counter, the 9 new models and the 6 Experiment 1 models (`v1-off`/`v1-on`) against 35 opponents: the old 7, the 4 single-archetype random-team bots (the reference for the adaptation curve), the 16 TRAIN switching/mixed bots and the 8 HELD-OUT ones.
+
+### Results
+
+![Experiment 2 learning curves](results/exp2_learning_curves.png)
+
+**Player win rate per group**, with the per-seed group mean and then mean ± std over the 3 seeds. **Lower = stronger boss.** The full boss × 35-opponent table, with win rate and mean turns per cell, is in [`results/exp2_eval_table.md`](results/exp2_eval_table.md).
+
+| Boss | old 7 | switching (train) | mixed (train) | held-out | all 4 groups |
+|---|---|---|---|---|---|
+| Greedy | 55.8 | 63.2 | 63.0 | 62.8 | 61.2 |
+| Counter | 50.6 | 55.2 | 57.1 | 55.7 | 54.7 |
+| v1-off (Exp. 1) | 13.1±3.2 | 34.2±1.9 | 35.6±1.9 | 35.1±1.7 | 29.5±2.1 |
+| v1-on (Exp. 1) | 15.8±6.2 | 36.2±1.0 | 37.0±0.5 | 36.6±0.4 | 31.4±1.7 |
+| **RL-off** | 20.9±8.8 | 34.3±3.0 | 36.6±2.6 | 35.7±2.7 | 31.9±2.7 |
+| **RL-on** | 24.4±0.6 | 35.6±0.8 | 36.6±0.7 | 36.2±0.9 | 33.2±0.6 |
+| **RL-oracle** | 16.1±5.7 | 29.5±0.9 | 30.7±0.8 | 30.0±0.5 | 26.6±0.9 |
+
+![Player model off / on / oracle per group](results/exp2_groups.png)
+
+**Effects** in percentage points of player win rate (negative = the first boss is stronger), Welch 95% CI over 3 + 3 seeds ([`results/exp2_effects.md`](results/exp2_effects.md)):
+
+| Group | on − off | oracle − off | oracle − on |
+|---|---|---|---|
+| old 7 | +3.5 [−18.3, +25.3] | −4.8 [−22.9, +13.2] | −8.3 [−22.2, +5.6] |
+| switching | +1.3 [−5.6, +8.3] | −4.8 [−11.6, +2.1] | **−6.1 [−8.0, −4.2]** |
+| mixed | −0.1 [−6.0, +5.9] | **−5.9 [−11.7, −0.1]** | **−5.9 [−7.6, −4.1]** |
+| held-out | +0.5 [−5.4, +6.4] | −5.7 [−12.0, +0.5] | **−6.2 [−7.9, −4.4]** |
+| all | +1.3 [−5.1, +7.7] | −5.3 [−11.4, +0.8] | **−6.6 [−8.5, −4.7]** |
+
+### Does the oracle boss actually use the oracle? No.
+
+At first sight this is the "oracle > off, on ≈ off" pattern, which would point at the v0 features. Because of that I added a control (`training/oracle_control.py`): the same three oracle models, the same 400 battles per opponent, but with the oracle input falsified. **swapped** exchanges A and B, so a switching bot looks like B before its switch and A after. **frozen_a** always shows A, so the switch is never revealed and a mixed bot looks like pure A.
+
+| Group | true | swapped | frozen_a | swapped − true | frozen_a − true |
+|---|---|---|---|---|---|
+| switching | 29.5±0.9 | 30.1±0.6 | 30.1±0.8 | +0.6 [−1.2, +2.5] | +0.6 [−1.4, +2.5] |
+| mixed | 30.7±0.8 | 30.6±0.6 | 30.7±0.9 | −0.1 [−1.7, +1.6] | +0.1 [−1.9, +2.0] |
+| held-out | 30.0±0.5 | 30.3±0.5 | 30.4±0.6 | +0.3 [−0.9, +1.5] | +0.4 [−1.0, +1.7] |
+
+Feeding the oracle models the wrong strategy costs them at most ~0.6 pp, so their ~6 pp lead does not come from knowing who they face. The more likely cause is optimisation. All runs first sit on the same plateau (~66% boss wins), a policy that is almost only Yankı Vuruşu plus Ağır Çöküş when energy allows. All 3 oracle runs climbed off it (to 73–76%), 2 of 3 off runs climbed a little (70–71%), and no on run did (66–67%). With 3 seeds per arm this could be luck, or the extra input could change the optimisation. It is not evidence that the information helps.
+
+### Adaptation speed after a switch: not measurable, because there is nothing to adapt to
+
+![Adaptation after the switch](results/exp2_adaptation.png)
+
+For switching opponents I compared the boss's action distribution *k* turns after the switch with the distribution the same model plays against B alone (the B random-team bot), matched on absolute turn. I did the same against A ([`results/exp2_adaptation.csv`](results/exp2_adaptation.csv)). The dashed line is the distance between the "against A" and "against B" references. Up to 4 turns after the switch it stays **below 0.01 TV for every boss, the oracle included**. In other words, the bosses play essentially the same move mix against every archetype in random teams, so "moving from A's counter to B's counter" is not something any of them does. The solid and dotted curves overlap, and their 0.01–0.05 level is mostly sampling noise; for example, only ~400–600 battles per seed are still running 8–10 turns after the switch. On, off and oracle show no difference in adaptation speed.
+
+### Regression on the old 7 opponents
+
+The group mean is worse than the Experiment 1 models (RL-off 20.9 vs v1-off 13.1, RL-on 24.4 vs v1-on 15.8; CIs include 0 because of the variance). Almost all of it is **one opponent, the Sweeper with its own team** (Kor, Pençe, Kadim): 7 of the 9 new models lose to it in ≥ 70% of fights (RL-on loses 97–100% on all 3 seeds), against 1 of 6 in Experiment 1. That team now makes up only 1/16.5 of the training weight instead of 1/8.5. On the other old opponents the new models are mostly as good or better: Wall 13.8% for RL-on and 4.1% for oracle vs 15.7–15.9% before (but one RL-off seed loses 52.5% to it), Control 2–6%, and Pivot still 0%.
+
+### Reading
+
+- **The player model (v0) still brings no measurable gain**, now against opponents built for it. on − off is +1.3 pp overall [−5.1, +7.7], and every group CI includes 0. The point estimates lean slightly towards *off* again.
+- **The oracle does not help either.** Its models win more, but they win just as much with a falsified oracle, and their action distributions do not differ between archetypes. Under the decision rule, this is the **"knowing the opponent doesn't pay off against these opponents"** case, not "the features are the problem". The oracle's raw advantage should be read as a training-run effect.
+- The likely reason is in the opponents. With a random team, an archetype bot only makes an archetype-specific decision on part of its turns: duvar 34%, kontrol 21%, pivot 13%, supurucu 6% (300 random-team fights against GreedyBoss). The rest of the time all four fall back to the same "best attack". Two such bots differ too little for a counter-strategy to pay. This also explains why the generic policy already holds held-out pairs about as well as training pairs (35.7 vs 34.3–36.6 for RL-off).
+- Generalisation: held-out pairs are no harder than training pairs for any model, including the Experiment 1 models, which never saw a switching or mixed bot.
+
+### Known limitations
+
+- **Random teams dilute the strategies.** That is the point of using them (the team must not give the strategy away), but it also strips most of the strategy out. A cleaner test would give each archetype the moves its plan needs (as Combo already has), in a form the observation cannot read off.
+- **3 seeds per arm, and plateau-dependent training.** Run-to-run variance comes mostly from whether a run escapes the ~66% plateau. That variance is larger than any player-model effect, so effects of a few pp cannot be ruled out.
+- **The oracle is one turn late on switches and only gives the mixture for MixedBot.** That matches what can be known at decision time, but it is a weaker upper bound than knowing next turn's move.
+- **TV distances are not bias-corrected.** Small finite samples inflate TV, so the curves' absolute level is uninformative; only the A-vs-B reference and the relative ordering are.
+- **Sweeper regression** (above): the own-team Sweeper needs more weight in the training pool if this pool is kept.
+- `runs/` and `logs/` are not committed. The 9 new models (~2.6 MB each) are in `models/exp2_<off|on|oracle>_s<seed>.zip`.
+
 ## Roadmap
 
 1. ✅ Battle engine, data, tests, CLI, batch simulator
@@ -199,7 +305,7 @@ battle_engine/
   models.py    Combatant state + action types
   engine.py    Battle: turn resolution, damage, statuses, reactions, passives, shell change
   policies.py  random / greedy / counter (scripted adaptive) / TrainedBoss (MaskablePPO model)
-  bots.py      5 archetype player bots
+  bots.py      5 archetype player bots + SwitchingBot / MixedBot (Experiment 2)
   balance.py   archetype × boss win-rate matrix
   player_model.py  in-fight player features (v0)
   envs/        Gymnasium env (AdaptiveBoss-v0)
@@ -208,8 +314,9 @@ battle_engine/
 tests/
 training/
   train.py     MaskablePPO training + periodic evaluation
-  evaluate.py  boss × opponent tables, on/off effect, action distributions
+  evaluate.py  boss × opponent tables, on/off effect, action distributions (--exp2: Experiment 2)
+  oracle_control.py  Experiment 2 control: oracle models with a falsified oracle input
   plots.py     README figures
-models/        trained policies (pm_<on|off>_s<seed>.zip)
+models/        trained policies (pm_<on|off>_s<seed>.zip, exp2_<off|on|oracle>_s<seed>.zip)
 results/       CSV/Markdown tables, learning curves, figures
 ```
