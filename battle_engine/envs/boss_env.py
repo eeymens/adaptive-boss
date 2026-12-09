@@ -39,6 +39,71 @@ LONG_FIGHT_TURN = 25
 LONG_FIGHT_PENALTY = 0.002  # per turn beyond LONG_FIGHT_TURN
 
 
+# ---- shared observation / action helpers -------------------------------------
+# Module-level so that a trained policy (policies.TrainedBoss) can rebuild exactly
+# the observation the agent saw during training, outside the env.
+
+def boss_action_list(data) -> list:
+    """Index -> boss action, in the order of the Discrete action space."""
+    return [UseMove(m) for m in data.boss.moves] + [ShellChange(t) for t in data.types]
+
+
+def observation_size(data) -> int:
+    nt, ns = len(data.types), len(data.species)
+    boss = 1 + 1 + nt + 3 + len(STATUSES) + 1 + len(MARKS) + 3 + 1 + len(STATUSES)
+    hero = 1 + ns + nt + 3 + len(STATUSES) + 1 + len(MARKS) + 4
+    bench = 2 * (1 + 1 + nt)
+    glob = 5
+    return boss + hero + bench + glob + player_model.N_FEATURES
+
+
+def _onehot(value, options) -> list[float]:
+    return [1.0 if value == o else 0.0 for o in options]
+
+
+def _status_block(c) -> list[float]:
+    return (_onehot(c.status, STATUSES) + [min(c.status_turns, 5) / 5]
+            + [min(c.marks.get(m, 0), 4) / 4 for m in MARKS])
+
+
+def build_observation(b, data, *, use_player_model: bool = True, max_turns: int = 100,
+                      turn: int | None = None) -> np.ndarray:
+    """The env observation for battle `b`. `turn` overrides b.turn: Battle.begin_turn
+    increments the counter before asking the boss policy, so a policy called from
+    inside the engine passes b.turn - 1 to match what the env showed the agent."""
+    types, species = list(data.types), list(data.species)
+    boss, hero = b.boss, b.active_hero
+    turn = b.turn if turn is None else turn
+    st = lambda c: [c.stages[s] / 3 for s in ("atk", "def", "spd")]
+
+    v: list[float] = []
+    # boss
+    v += [boss.hp_ratio, b.boss_energy / data.boss.max_energy]
+    v += _onehot(boss.type, types) + st(boss) + _status_block(boss)
+    v += _onehot(b.phase, (1, 2, 3)) + [min(b.shell_cooldown, 4) / 4]
+    v += [min(boss.status_resist.get(s, 0), 4) / 4 for s in STATUSES]
+    # active hero
+    v += [hero.hp_ratio] + _onehot(hero.id, species) + _onehot(hero.type, types)
+    v += st(hero) + _status_block(hero)
+    v += [min(hero.protect_streak, 2) / 2, float(hero.must_recharge), float(hero.charged),
+          float(any(data.moves[m].category == "koruma" for m in hero.moves))]
+    # bench (2 slots, team order)
+    bench = [h for i, h in enumerate(b.team) if i != b.active]
+    for i in range(2):
+        if i < len(bench):
+            h = bench[i]
+            v += [float(not h.fainted), h.hp_ratio] + _onehot(h.type, types)
+        else:
+            v += [0.0, 0.0] + [0.0] * len(types)
+    # globals
+    v += [b.player_energy / 10, b.tailwind / 3, b.player_heal_block / 3, b.spikes / 4,
+          min(turn, max_turns) / max_turns]
+    # player model (zeros in the ablation)
+    pm = player_model.features(b) if use_player_model else np.zeros(player_model.N_FEATURES)
+    obs = np.concatenate([np.asarray(v, dtype=np.float32), pm.astype(np.float32)])
+    return np.clip(obs, -1.0, 1.0)
+
+
 @dataclass(frozen=True)
 class Opponent:
     """A player bot plus the team it uses. team=None samples 3 random characters."""
@@ -89,7 +154,7 @@ class BossEnv(gym.Env):
         self.types = list(self.data.types)
         self.species = list(self.data.species)
         self.boss_moves = list(self.data.boss.moves)
-        self.actions = [UseMove(m) for m in self.boss_moves] + [ShellChange(t) for t in self.types]
+        self.actions = boss_action_list(self.data)
         self._action_index = {a: i for i, a in enumerate(self.actions)}
 
         self.action_space = spaces.Discrete(len(self.actions))
@@ -106,12 +171,7 @@ class BossEnv(gym.Env):
 
     @property
     def obs_size(self) -> int:
-        nt, ns = len(self.data.types), len(self.data.species)
-        boss = 1 + 1 + nt + 3 + len(STATUSES) + 1 + len(MARKS) + 3 + 1 + len(STATUSES)
-        hero = 1 + ns + nt + 3 + len(STATUSES) + 1 + len(MARKS) + 4
-        bench = 2 * (1 + 1 + nt)
-        glob = 5
-        return boss + hero + bench + glob + player_model.N_FEATURES
+        return observation_size(self.data)
 
     # ---- gym API --------------------------------------------------------------
 
@@ -188,44 +248,9 @@ class BossEnv(gym.Env):
         team = self.battle.team
         return sum(max(h.hp, 0) for h in team) / sum(h.max_hp for h in team)
 
-    def _onehot(self, value, options) -> list[float]:
-        return [1.0 if value == o else 0.0 for o in options]
-
-    def _status_block(self, c) -> list[float]:
-        return (self._onehot(c.status, STATUSES) + [min(c.status_turns, 5) / 5]
-                + [min(c.marks.get(m, 0), 4) / 4 for m in MARKS])
-
     def _obs(self) -> np.ndarray:
-        b = self.battle
-        boss, hero = b.boss, b.active_hero
-        st = lambda c: [c.stages[s] / 3 for s in ("atk", "def", "spd")]
-
-        v: list[float] = []
-        # boss
-        v += [boss.hp_ratio, b.boss_energy / self.data.boss.max_energy]
-        v += self._onehot(boss.type, self.types) + st(boss) + self._status_block(boss)
-        v += self._onehot(b.phase, (1, 2, 3)) + [min(b.shell_cooldown, 4) / 4]
-        v += [min(boss.status_resist.get(s, 0), 4) / 4 for s in STATUSES]
-        # active hero
-        v += [hero.hp_ratio] + self._onehot(hero.id, self.species) + self._onehot(hero.type, self.types)
-        v += st(hero) + self._status_block(hero)
-        v += [min(hero.protect_streak, 2) / 2, float(hero.must_recharge), float(hero.charged),
-              float(any(self.data.moves[m].category == "koruma" for m in hero.moves))]
-        # bench (2 slots, team order)
-        bench = [h for i, h in enumerate(b.team) if i != b.active]
-        for i in range(2):
-            if i < len(bench):
-                h = bench[i]
-                v += [float(not h.fainted), h.hp_ratio] + self._onehot(h.type, self.types)
-            else:
-                v += [0.0, 0.0] + [0.0] * len(self.types)
-        # globals
-        v += [b.player_energy / 10, b.tailwind / 3, b.player_heal_block / 3, b.spikes / 4,
-              min(b.turn, self.max_turns) / self.max_turns]
-        # player model (zeros in the ablation)
-        pm = player_model.features(b) if self.use_player_model else np.zeros(player_model.N_FEATURES)
-        obs = np.concatenate([np.asarray(v, dtype=np.float32), pm.astype(np.float32)])
-        return np.clip(obs, -1.0, 1.0)
+        return build_observation(self.battle, self.data, use_player_model=self.use_player_model,
+                                 max_turns=self.max_turns)
 
     def _info(self) -> dict:
         b = self.battle

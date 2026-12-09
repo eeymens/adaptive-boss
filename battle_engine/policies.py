@@ -132,3 +132,45 @@ class CounterBoss(GreedyBoss):
             if (a := pick("tahmin_vurusu")):
                 return a
         return super().choose(battle, legal)
+
+
+class TrainedBoss:
+    """A MaskablePPO boss trained in BossEnv, behind the same choose(battle, legal) interface.
+
+    It rebuilds the env observation from the battle (see envs.boss_env.build_observation)
+    and masks the network's output with `legal`. Needs sb3-contrib at runtime only.
+    """
+
+    def __init__(self, model_path, use_player_model: bool = True, deterministic: bool = True,
+                 max_turns: int = 100, device: str = "cpu"):
+        from sb3_contrib import MaskablePPO  # lazy: the engine itself has no ML dependency
+
+        self.model = MaskablePPO.load(str(model_path), device=device)
+        self.use_player_model = use_player_model
+        self.deterministic = deterministic
+        self.max_turns = max_turns
+        self._actions = None
+        self._data = None
+
+    def _setup(self, data):
+        from .envs.boss_env import boss_action_list
+
+        self._data = data
+        self._actions = boss_action_list(data)
+        self._index = {a: i for i, a in enumerate(self._actions)}
+
+    def choose(self, battle, legal):
+        import numpy as np
+
+        from .envs.boss_env import build_observation
+
+        if self._data is not battle.data:
+            self._setup(battle.data)
+        # begin_turn() has already incremented battle.turn; the env observed it before that.
+        obs = build_observation(battle, battle.data, use_player_model=self.use_player_model,
+                                max_turns=self.max_turns, turn=battle.turn - 1)
+        mask = np.zeros(len(self._actions), dtype=bool)
+        for a in legal:
+            mask[self._index[a]] = True
+        idx, _ = self.model.predict(obs, action_masks=mask, deterministic=self.deterministic)
+        return self._actions[int(idx)]

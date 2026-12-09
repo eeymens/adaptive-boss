@@ -1,6 +1,7 @@
 """Win-rate matrix: every archetype bot (with its own team) vs each boss policy.
 
     python -m battle_engine.balance --n 500
+    python -m battle_engine.balance --n 400 --trained models/x.zip [--player-model off]
 """
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ import statistics
 
 from .bots import ARCHETYPES
 from .data import load_data
-from .policies import CounterBoss, GreedyBoss, RandomPolicy
+from .policies import CounterBoss, GreedyBoss, RandomPolicy, TrainedBoss
 from .sim import run_battle
 
 BOSSES = {"random": RandomPolicy, "greedy": GreedyBoss, "counter": CounterBoss}
@@ -42,8 +43,16 @@ def print_matrix(res, bosses=("random", "greedy", "counter")):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--n", type=int, default=500)
+    ap.add_argument("--trained", metavar="MODEL_ZIP", help="add a trained MaskablePPO boss column")
+    ap.add_argument("--player-model", choices=("on", "off"), default="on",
+                    help="whether the trained model was trained with player-model features")
     args = ap.parse_args()
-    print_matrix(matrix(args.n, load_data()))
+    bosses = ("random", "greedy", "counter")
+    if args.trained:
+        trained = TrainedBoss(args.trained, use_player_model=args.player_model == "on")
+        BOSSES["trained"] = lambda: trained  # stateless between battles, load the model once
+        bosses += ("trained",)
+    print_matrix(matrix(args.n, load_data(), bosses=bosses), bosses=bosses)
 
 
 if __name__ == "__main__":
