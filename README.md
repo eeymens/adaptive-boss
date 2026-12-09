@@ -96,14 +96,98 @@ import battle_engine.envs  # registers AdaptiveBoss-v0
 env = gym.make("AdaptiveBoss-v0")
 ```
 
+## Training results
+
+The boss was trained with **MaskablePPO** (sb3-contrib) in `BossEnv`: 2 parallel envs (`SubprocVecEnv`, one per core on the training machine), MLP [256, 256], lr 3e-4, n_steps 1024 per env, batch 2048, 10 epochs, γ 0.99, λ 0.95, entropy 0.01, clip 0.2. **6 runs**: player model on/off × seeds 0, 1, 2, 1M steps each (~16 min per run at ~1,050 steps/s). The game data, rules and reward were not changed.
+
+```bash
+pip install torch sb3-contrib stable-baselines3 tensorboard matplotlib scipy pandas
+python -m training.train --player-model on --seed 0          # -> models/pm_on_s0.zip, runs/, results/curves/
+python -m training.evaluate --n 400                          # -> results/eval_*.csv/.md, pm_effect.*, action_dist.csv
+python -m training.plots                                     # -> results/*.png
+python -m battle_engine.balance --n 400 --trained models/pm_on_s0.zip   # trained boss as a 4th column
+```
+
+In code, `policies.TrainedBoss(model_path, use_player_model)` plugs a model into the usual `choose(battle, legal)` interface. It rebuilds the env observation through the shared `envs.boss_env.build_observation`, and `tests/test_trained_boss.py` checks that it matches the env exactly.
+
+### Win rates
+
+Player win rate / mean turns, 400 battles per cell (battle *i* uses the same seed and team for every boss). For RL the value is the mean ± std over the 3 training seeds. **Lower = stronger boss.**
+
+| Boss | supurucu | duvar | pivot | kombo | kontrol | greedy_rastgele | random_rastgele | **mean** |
+|---|---|---|---|---|---|---|---|---|
+| Greedy | 98.8% / 5.5 | 74.2% / 24.2 | 21.8% / 11.0 | 30.2% / 7.6 | 96.8% / 17.6 | 51.7% / 10.2 | 17.0% / 16.8 | **55.8%** |
+| Counter | 53.2% / 17.7 | 57.8% / 28.3 | 50.0% / 11.9 | 30.2% / 7.6 | 81.8% / 25.5 | 68.0% / 11.3 | 13.5% / 20.8 | **50.6%** |
+| RL-off | 22.1±17.3% / 12.4 | 15.7±0.3% / 22.1 | 0.0±0.0% / 11.2 | 15.2±0.0% / 7.6 | 4.8±1.0% / 14.5 | 20.6±1.0% / 10.2 | 13.2±2.6% / 17.0 | **13.1±3.2%** |
+| RL-on | 42.0±47.9% / 9.8 | 15.9±3.3% / 21.5 | 0.0±0.0% / 11.4 | 15.2±0.0% / 7.6 | 4.5±2.4% / 14.9 | 21.2±0.8% / 9.9 | 11.5±3.7% / 16.4 | **15.8±6.2%** |
+
+![Learning curves](results/learning_curves.png)
+
+![Player model on vs off](results/pm_on_off.png)
+
+### Does the player model help? No, not measurably.
+
+Difference in player win rate (percentage points), RL-on − RL-off. A negative value would mean the player-model boss is stronger. The 95% CI is a Welch t-interval over the 3 + 3 seeds.
+
+| Opponent | RL-on | RL-off | on − off | 95% CI |
+|---|---|---|---|---|
+| supurucu | 42.0±47.9 | 22.1±17.3 | +19.9 | [−84.7, +124.6] |
+| duvar | 15.9±3.3 | 15.7±0.3 | +0.2 | [−7.8, +8.3] |
+| pivot | 0.0±0.0 | 0.0±0.0 | 0.0 | (no variance) |
+| kombo | 15.2±0.0 | 15.2±0.0 | 0.0 | (no variance) |
+| kontrol | 4.5±2.4 | 4.8±1.0 | −0.3 | [−5.4, +4.7] |
+| greedy_rastgele | 21.2±0.8 | 20.6±1.0 | +0.6 | [−1.5, +2.7] |
+| random_rastgele | 11.5±3.7 | 13.2±2.6 | −1.8 | [−9.3, +5.8] |
+| **mean** | 15.8±6.2 | 13.1±3.2 | +2.7 | [−10.1, +15.5] |
+
+The +19.9 on Sweeper is a single outlier: seed 0 with the player model never learned to handle Sweeper (97% player wins), while the other five models sit at 10–42%.
+
+With their own teams, the team one-hots already identify the archetype, so behaviour features could be redundant. Because of that I also evaluated the **same strategies with random teams** (`results/*_random_teams.*`), where only behaviour reveals the strategy. That is the case the player model exists for, and it still doesn't help:
+
+| Opponent (random team) | Greedy | Counter | RL-off | RL-on | on − off [95% CI] |
+|---|---|---|---|---|---|
+| supurucu_rastgele | 61.0 | 46.5 | 28.3±2.3 | 31.9±3.5 | +3.6 [−3.6, +10.8] |
+| duvar_rastgele | 68.5 | 59.2 | 50.1±0.6 | 50.2±0.4 | +0.1 [−1.2, +1.4] |
+| pivot_rastgele | 64.8 | 69.2 | 27.4±0.8 | 28.3±1.7 | +0.9 [−2.6, +4.5] |
+| kontrol_rastgele | 56.2 | 47.2 | 33.8±3.0 | 36.9±2.0 | +3.1 [−3.0, +9.1] |
+| **mean** | 62.6 | 55.6 | 34.9±1.3 | 36.8±1.2 | +1.9 [−0.9, +4.7] |
+
+### Does the boss behave differently per opponent? Yes, with or without the player model.
+
+Share of boss actions, averaged over seeds (`results/action_dist.csv`):
+
+| | Delici Vuruş vs duvar | İyileşme Engeli vs duvar | Arınma Dalgası vs supurucu | Tahmin Vuruşu vs pivot | Shell change vs pivot |
+|---|---|---|---|---|---|
+| RL-off | 17.7% | 15.5% | 19.4% | 8.0% | 0.0% |
+| RL-on | 17.8% | 11.0% | 16.4% | 17.8% | 0.0% |
+| Counter | 10.8% | 9.7% | 38.1% | 16.8% | 4.2% |
+
+İyileşme Engeli is used on ≤1.3% of turns against the other opponents, so it is clearly Wall-specific. Delici Vuruş also shows up against Pivot (9–16%) and Control (7–10%), and is 0–4% elsewhere. The boss does adapt to the opponent, but on and off adapt the same way, so the information comes from the team and the battle state, not from the player-model features.
+
+### Reading
+
+- **RL is far stronger than the scripted bosses**: mean player win rate 13–16% against 50.6% for CounterBoss and 55.8% for GreedyBoss. It is at least as strong on every opponent; the smallest margin is against random_rastgele (11–13% vs 13.5%). Against the deterministic Combo bot all six models end up with exactly the same result (15.2%), because they play the same line.
+- **The player model (v0) brought no measurable gain.** On every opponent the on − off difference is around 0 and every CI includes 0. If anything the sign leans slightly towards "off" (+1.9 pp on random teams).
+- Most of the learning happens in the first 100k steps (≈70% boss wins). After that, 1M steps add only another ~8 pp.
+
+### Known limitations
+
+- **The opponents make the player model nearly useless by construction.** Each bot plays one fixed, deterministic strategy for the whole fight, and the team (or the moves it uses in the first turns) gives that strategy away. A behaviour model only pays off against players who *change* their style mid-fight or mix strategies, and no such opponent is in the training pool.
+- **No held-out opponents.** Training and evaluation use the same bot pool (different seeds). The results measure how well the boss beats these bots, not how well it generalises to new players or humans.
+- **Only 3 seeds per condition.** The CIs are wide (Sweeper especially), so a small effect of up to a few pp cannot be ruled out. A large effect can.
+- **The RL boss rarely shell-changes**: 4–6% of turns against Control, ≤0.6% against everyone else, and 0% against Pivot. Mostly it plays light/heavy hits plus situational counters, so one of the game's signature mechanics goes unused.
+- **Balance:** the trained boss beats Pivot 100% of the time and Control ~95%. The design goal ("every strategy is viable against a non-adaptive boss, fixed strategies lose more to an adaptive one") would need a weaker or handicapped RL boss in the game.
+- Evaluation uses the env's 100-turn cut-off (draw = not a player win; draws are rare). `balance.py` uses 200.
+- `runs/` (TensorBoard) and `logs/` are not committed. The 6 models (2.5 MB each) are in `models/`.
+
 ## Roadmap
 
 1. ✅ Battle engine, data, tests, CLI, batch simulator
 2. ✅ 5 archetype bots + scripted adaptive boss; balance pass v1
 3. ✅ Gymnasium environment (boss as agent, action masks, player-model features v0)
 4. In-fight player model (n-gram + archetype scores)
-5. Boss policy with MaskablePPO, with vs. without the player-model input (ablation)
-6. Archetype × boss win-rate matrix for the trained boss
+5. ✅ Boss policy with MaskablePPO, with vs. without the player-model input (ablation)
+6. ✅ Archetype × boss win-rate matrix for the trained boss
 7. Godot 4 front-end, policy exported to ONNX
 
 ## Layout
@@ -114,7 +198,7 @@ battle_engine/
   data.py      loads JSON into typed objects
   models.py    Combatant state + action types
   engine.py    Battle: turn resolution, damage, statuses, reactions, passives, shell change
-  policies.py  random / greedy / counter (scripted adaptive) bosses, same interface the RL boss will use
+  policies.py  random / greedy / counter (scripted adaptive) / TrainedBoss (MaskablePPO model)
   bots.py      5 archetype player bots
   balance.py   archetype × boss win-rate matrix
   player_model.py  in-fight player features (v0)
@@ -122,4 +206,10 @@ battle_engine/
   sim.py       batch simulation
   cli.py       play in the terminal
 tests/
+training/
+  train.py     MaskablePPO training + periodic evaluation
+  evaluate.py  boss × opponent tables, on/off effect, action distributions
+  plots.py     README figures
+models/        trained policies (pm_<on|off>_s<seed>.zip)
+results/       CSV/Markdown tables, learning curves, figures
 ```
