@@ -189,3 +189,82 @@ class ControlBot(ArchetypeBot):
 
 
 ARCHETYPES = {cls.name: cls for cls in (SweeperBot, WallBot, PivotBot, ComboBot, ControlBot)}
+
+
+# ---- non-stationary players ---------------------------------------------------
+# Built for the player-model experiment (Experiment 2): a behaviour model can only pay
+# off against players whose strategy is not given away by their team and changes, or is
+# mixed, inside one fight. These bots play random teams and keep the strategy currently
+# in use in `.archetype` (evaluation and the oracle observation read it).
+# Combo is excluded: its logic needs its own moveset.
+
+MIXABLE = ("supurucu", "duvar", "pivot", "kontrol")
+
+
+class _TwoArchetypeBot:
+    """Shared plumbing: two archetype bots, one of them in charge of each decision."""
+
+    team = None        # random team: the team must not reveal the strategy
+    movesets = None
+
+    def __init__(self, a: str, b: str):
+        for x in (a, b):
+            if x not in MIXABLE:
+                raise ValueError(f"{x!r} cannot be mixed (choose from {MIXABLE})")
+        if a == b:
+            raise ValueError("a and b must differ")
+        self.a, self.b = a, b
+        self._bots = {a: ARCHETYPES[a](), b: ARCHETYPES[b]()}
+        self.archetype = a          # strategy that made the latest decision (a before any)
+
+    def _active_bot(self):
+        return self._bots[self.archetype]
+
+    def replace(self, battle, options):
+        return self._active_bot().replace(battle, options)
+
+    def archetype_weights(self) -> dict:
+        """Probability that the next decision is made by each archetype, as far as the
+        bot's *current* state goes. Used by the oracle observation."""
+        return {self.archetype: 1.0}
+
+
+class SwitchingBot(_TwoArchetypeBot):
+    """Plays archetype A, then switches to B for good at a random turn in [4, 12].
+
+    The switch turn is drawn from the battle's rng on the first decision, so the same
+    battle seed always gives the same switch turn.
+    """
+
+    SWITCH_MIN, SWITCH_MAX = 4, 12
+
+    def __init__(self, a: str, b: str):
+        super().__init__(a, b)
+        self.name = f"switch_{a}_{b}"
+        self.switch_turn: int | None = None
+
+    def choose(self, battle, legal):
+        if self.switch_turn is None:
+            self.switch_turn = battle.rng.randint(self.SWITCH_MIN, self.SWITCH_MAX)
+        self.archetype = self.b if battle.turn >= self.switch_turn else self.a
+        return self._active_bot().choose(battle, legal)
+
+
+class MixedBot(_TwoArchetypeBot):
+    """Every turn, plays A's decision with probability p and B's with probability 1 - p."""
+
+    def __init__(self, a: str, b: str, p: float = 0.7):
+        super().__init__(a, b)
+        if not 0.0 < p < 1.0:
+            raise ValueError("p must be in (0, 1)")
+        self.p = p
+        self.name = f"mix_{a}_{b}"
+
+    def choose(self, battle, legal):
+        self.archetype = self.a if battle.rng.random() < self.p else self.b
+        return self._active_bot().choose(battle, legal)
+
+    def archetype_weights(self) -> dict:
+        # The per-turn draw happens inside choose(), after the boss has observed, so the
+        # best a perfect observer can know is the mixture itself.
+        return {self.a: self.p, self.b: 1.0 - self.p}
