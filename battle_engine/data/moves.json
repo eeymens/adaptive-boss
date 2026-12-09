@@ -80,12 +80,12 @@
     {"id": "dinlen",            "name": "Dinlen",             "type": "none",     "category": "destek",  "energy": 0, "effects": [{"kind": "gain_energy", "amount": 3}]},
 
     {"id": "yanki_vurusu",      "name": "Yankı Vuruşu",       "type": "boss",     "category": "hafif",   "power": 50, "intent": "saldiri"},
-    {"id": "tahmin_vurusu",     "name": "Tahmin Vuruşu",      "type": "boss",     "category": "normal",  "intent": "saldiri", "effects": [{"kind": "punish_switch", "multiplier": 1.5}]},
-    {"id": "delici_vurus",      "name": "Delici Vuruş",       "type": "boss",     "category": "normal",  "power": 60, "energy": 3, "intent": "saldiri", "effects": [{"kind": "pierce_protect"}]},
+    {"id": "tahmin_vurusu",     "name": "Tahmin Vuruşu",      "type": "none",     "category": "normal",  "power": 55,  "intent": "saldiri", "effects": [{"kind": "punish_switch", "multiplier": 1.5}]},
+    {"id": "delici_vurus",      "name": "Delici Vuruş",       "type": "none",     "category": "normal",  "power": 60, "energy": 3, "intent": "saldiri", "effects": [{"kind": "pierce_protect", "fraction": 0.6}]},
     {"id": "agir_cokus",        "name": "Ağır Çöküş",         "type": "boss",     "category": "agir",    "power": 120, "energy": 5, "intent": "agir", "min_phase": 2},
     {"id": "arinma_dalgasi",    "name": "Arınma Dalgası",     "type": "none",     "category": "kontrol", "energy": 2, "priority": 1, "intent": "kontrol", "effects": [{"kind": "clear_foe_boosts"}]},
     {"id": "iyilesme_engeli",   "name": "İyileşme Engeli",    "type": "none",     "category": "kontrol", "energy": 2, "intent": "kontrol", "effects": [{"kind": "heal_block", "turns": 3}]},
-    {"id": "temizleme",         "name": "Temizleme",          "type": "none",     "category": "destek",  "energy": 2, "intent": "destek", "effects": [{"kind": "cleanse"}]},
-    {"id": "diken_tuzagi",      "name": "Diken Tuzağı",       "type": "none",     "category": "kontrol", "energy": 3, "intent": "kontrol", "effects": [{"kind": "spikes", "turns": 5}]}
+    {"id": "temizleme",         "name": "Temizleme",          "type": "none",     "category": "destek",  "energy": 3, "intent": "destek", "effects": [{"kind": "cleanse"}, {"kind": "clear_own_drops"}]},
+    {"id": "diken_tuzagi",      "name": "Diken Tuzağı",       "type": "none",     "category": "kontrol", "energy": 3, "intent": "kontrol", "effects": [{"kind": "spikes", "turns": 4}]}
   ]
 }

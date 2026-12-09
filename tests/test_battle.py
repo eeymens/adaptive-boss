@@ -1,4 +1,4 @@
-from battle_engine.engine import Battle
+from battle_engine.engine import SPIKES_FRACTION, Battle
 from battle_engine.models import ShellChange, Switch, UseMove
 from battle_engine.policies import GreedyBoss, GreedyPlayer, RandomPolicy
 from battle_engine.sim import run_battle
@@ -33,11 +33,13 @@ def test_protect_fails_when_spammed():
     assert b.active_hero.hp < b.active_hero.max_hp
 
 
-def test_piercing_move_ignores_protect():
-    b = make_battle(team=("hoyuk",), boss_actions=[UseMove("delici_vurus")],
-                    movesets={"hoyuk": ["kalkan", "tas_atisi"]})
-    b.play_turn(UseMove("kalkan"))
-    assert b.active_hero.hp < b.active_hero.max_hp
+def test_piercing_move_partly_goes_through_protect():
+    def taken(protect):
+        b = make_battle(team=("hoyuk",), boss_actions=[UseMove("delici_vurus")],
+                        movesets={"hoyuk": ["kalkan", "tas_atisi"]})
+        b.play_turn(UseMove("kalkan" if protect else "tas_atisi"))
+        return b.active_hero.max_hp - b.active_hero.hp
+    assert 0 < taken(True) < taken(False)
 
 
 def test_energy_is_spent_and_regenerates():
@@ -69,12 +71,12 @@ def test_boss_cannot_freeze_but_slows():
 
 
 def test_boss_status_resistance_grows():
-    b = make_battle(rng_value=0.3)
+    b = make_battle(rng_value=0.2)
     assert b._try_status(b.boss, "yanik", source=None)        # resist 0% -> applied
     b._clear_status(b.boss)
-    assert b._try_status(b.boss, "yanik", source=None)        # resist 25%, roll 0.3 -> applied
+    assert b._try_status(b.boss, "yanik", source=None)        # resist 15%, roll 0.2 -> applied
     b._clear_status(b.boss)
-    assert not b._try_status(b.boss, "yanik", source=None)    # resist 50%, roll 0.3 -> resisted
+    assert not b._try_status(b.boss, "yanik", source=None)    # resist 30%, roll 0.2 -> resisted
 
 
 def test_poison_escalates_and_blocks_heal_from_bulasici():
@@ -96,7 +98,7 @@ def test_spikes_hurt_switch_ins():
     b.boss_energy = 5
     b.play_turn(UseMove("kivilcim"))
     b.play_turn(Switch(1))
-    assert b.team[1].hp == b.team[1].max_hp - 10
+    assert b.team[1].hp == b.team[1].max_hp - int(b.team[1].max_hp * SPIKES_FRACTION)
 
 
 def test_predict_hit_punishes_switch():
@@ -148,3 +150,28 @@ def test_greedy_battles_finish():
     for seed in range(30):
         winner, _ = run_battle(["kor", "dalga", "filiz"], GreedyPlayer(), GreedyBoss(), seed)
         assert winner in ("player", "boss")
+
+
+def test_counter_boss_pierces_protect_spam():
+    from battle_engine.bots import WallBot
+    from battle_engine.policies import CounterBoss
+    b = Battle(list(WallBot.team), seed=1, boss_policy=CounterBoss())
+    bot = WallBot()
+    used = set()
+    while not b.over and b.turn < 60:
+        if b.awaiting_replacement:
+            b.replace(bot.replace(b, b.replacement_options()))
+            continue
+        b.begin_turn()
+        used.add(getattr(b._boss_action, "move_id", "shell"))
+        b.play_turn(bot.choose(b, b.player_legal_actions()))
+    assert "delici_vurus" in used
+
+
+def test_archetype_bots_only_pick_legal_actions():
+    from battle_engine.bots import ARCHETYPES
+    from battle_engine.policies import CounterBoss
+    for bot_cls in ARCHETYPES.values():
+        for seed in range(10):
+            winner, _ = run_battle(list(bot_cls.team), bot_cls(), CounterBoss(), seed)
+            assert winner in ("player", "boss")

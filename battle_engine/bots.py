@@ -1,0 +1,180 @@
+"""Archetype bots: scripted players that each follow one strategy from the design doc.
+
+They are the opponents the boss is balanced (and later trained) against. Each bot
+comes with the team it is built around.
+"""
+from __future__ import annotations
+
+from .engine import compute_damage
+from .models import Recharge, Switch, UseMove
+
+ATTACK_INTENTS = ("saldiri", "agir")
+
+
+# ---- shared helpers -------------------------------------------------------
+
+def expected_damage(battle, user, target, move_id):
+    move = battle.data.moves[move_id]
+    if move.power <= 0:
+        return 0
+    return compute_damage(battle.data, user, target, move, roll=0.95)
+
+
+def best_attack(battle, legal):
+    hero, boss = battle.active_hero, battle.boss
+    moves = [a for a in legal if isinstance(a, UseMove) and battle.data.moves[a.move_id].power > 0]
+    if not moves:
+        return None
+    return max(moves, key=lambda a: expected_damage(battle, hero, boss, a.move_id))
+
+
+def has(legal, move_id):
+    return UseMove(move_id) in legal
+
+
+def incoming_mult(battle, hero):
+    """How hard the boss's moves (all of the boss's current type) hit this hero."""
+    return battle.data.type_multiplier(battle.boss.type, hero.type)
+
+
+def switch_to(legal, battle, hero_id):
+    for a in legal:
+        if isinstance(a, Switch) and battle.team[a.index].id == hero_id:
+            return a
+    return None
+
+
+class ArchetypeBot:
+    name = "base"
+    team: tuple = ()
+
+    def choose(self, battle, legal):
+        if legal == [Recharge()]:
+            return legal[0]
+        return self.decide(battle, legal) or best_attack(battle, legal) or legal[0]
+
+    def decide(self, battle, legal):
+        raise NotImplementedError
+
+    def replace(self, battle, options):
+        """Pick the replacement that takes the least from the boss, then hits hardest."""
+        def score(i):
+            h = battle.team[i]
+            dmg = max(expected_damage(battle, h, battle.boss, m) for m in h.moves)
+            return (-incoming_mult(battle, h), dmg)
+        return max(options, key=score)
+
+
+# ---- the five archetypes ----------------------------------------------------
+
+class SweeperBot(ArchetypeBot):
+    """Boost ATK while healthy, then hit as hard as possible."""
+    name = "supurucu"
+    team = ("kor", "pence", "kadim")
+    SETUP = ("guc_topla", "odaklan", "ejder_dansi")
+
+    def decide(self, battle, legal):
+        hero, intent = battle.active_hero, battle.intent
+        safe = hero.hp_ratio > 0.6 and intent.category != "agir"
+        if safe and hero.stages["atk"] < 2:
+            for m in self.SETUP:
+                if has(legal, m):
+                    return UseMove(m)
+        return None
+
+
+class WallBot(ArchetypeBot):
+    """Protect against big hits, heal, and let poison/burn do the work."""
+    name = "duvar"
+    team = ("filiz", "akrep", "celik")
+    PROTECT = ("diken_kalkani", "ayna_zirh", "buz_duvari", "telekinez_kalkani", "kalkan")
+    HEAL = ("ozsu", "panzehir", "sifa_isigi", "arinma_yagmuru")
+
+    def decide(self, battle, legal):
+        hero, boss, intent = battle.active_hero, battle.boss, battle.intent
+        danger = intent.category == "agir" or (intent.category == "saldiri" and hero.hp_ratio < 0.6)
+        if danger and hero.protect_streak == 0:
+            for m in self.PROTECT:
+                if has(legal, m):
+                    return UseMove(m)
+        if hero.hp_ratio < 0.5 and not battle.player_heal_block:
+            for m in self.HEAL:
+                if has(legal, m):
+                    return UseMove(m)
+        if boss.status is None and has(legal, "toksin"):
+            return UseMove("toksin")
+        if boss.stages["def"] > -2 and has(legal, "paslandir"):
+            return UseMove("paslandir")
+        return None
+
+
+class PivotBot(ArchetypeBot):
+    """Switch into whoever resists the boss's current type when it attacks."""
+    name = "pivot"
+    team = ("esinti", "celik", "dalga")
+
+    def decide(self, battle, legal):
+        hero, intent = battle.active_hero, battle.intent
+        here = incoming_mult(battle, hero)
+        if (intent.category == "agir" and here >= 1) or (intent.category in ATTACK_INTENTS and here >= 2):
+            options = [a for a in legal if isinstance(a, Switch)
+                       and battle.team[a.index].hp_ratio > 0.3]
+            better = [a for a in options if incoming_mult(battle, battle.team[a.index]) < here]
+            if better:
+                return min(better, key=lambda a: incoming_mult(battle, battle.team[a.index]))
+        return None
+
+
+class ComboBot(ArchetypeBot):
+    """Wet the boss, then cash in with Şimşek (Elektroşok, x2) or Buz (Donma).
+
+    Uses the Hamle Kütüphanesi rule: every hero learns one off-type move so it can
+    run the whole combo alone, without spending turns on switches.
+    """
+    name = "kombo"
+    team = ("dalga", "volt", "ayaz")
+    movesets = {
+        "dalga": ["su_sicratma", "sok", "gelgit", "tsunami"],
+        "volt": ["su_sicratma", "sok", "yildirim_hucumu", "gok_gurultusu"],
+        "ayaz": ["su_sicratma", "buz_parcasi", "buz_duvari", "cig"],
+    }
+    PAYOFF_TYPES = ("simsek", "buz")
+
+    def decide(self, battle, legal):
+        hero, boss, data = battle.active_hero, battle.boss, battle.data
+        if boss.marks.get("islak"):
+            payoffs = [a for a in legal if isinstance(a, UseMove)
+                       and data.moves[a.move_id].type in self.PAYOFF_TYPES
+                       and data.moves[a.move_id].power > 0]
+            if payoffs:
+                return max(payoffs, key=lambda a: expected_damage(battle, hero, boss, a.move_id))
+        elif has(legal, "su_sicratma"):
+            return UseMove("su_sicratma")
+        return None
+
+
+class ControlBot(ArchetypeBot):
+    """Keep the boss confused/scared/weakened; punish with Fırsatçı and Pusu."""
+    name = "kontrol"
+    team = ("medyum", "safak", "gece")
+
+    def decide(self, battle, legal):
+        hero, boss, intent = battle.active_hero, battle.boss, battle.intent
+        if boss.status is None:
+            for m in ("kafa_karistir", "korkut"):
+                if has(legal, m):
+                    return UseMove(m)
+        if hero.id == "safak":
+            if hero.hp_ratio < 0.5 and has(legal, "sifa_isigi") and not battle.player_heal_block:
+                return UseMove("sifa_isigi")
+            if boss.stages["atk"] > -2 and has(legal, "kor_edici_parlama"):
+                return UseMove("kor_edici_parlama")
+        if hero.id == "gece":
+            if intent.category in ATTACK_INTENTS and has(legal, "pusu"):
+                return UseMove("pusu")
+            if not boss.marks.get("golge") and has(legal, "golge_ortusu") and boss.status is None:
+                return UseMove("golge_ortusu")
+        return None
+
+
+ARCHETYPES = {cls.name: cls for cls in (SweeperBot, WallBot, PivotBot, ComboBot, ControlBot)}

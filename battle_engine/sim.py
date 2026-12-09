@@ -15,11 +15,15 @@ BOSSES = {"random": RandomPolicy, "greedy": GreedyBoss}
 MAX_TURNS = 200
 
 
-def run_battle(team, player_policy, boss_policy, seed):
-    b = Battle(team, seed=seed, boss_policy=boss_policy)
+def run_battle(team, player_policy, boss_policy, seed, data=None):
+    b = Battle(team, seed=seed, boss_policy=boss_policy, data=data,
+               movesets=getattr(player_policy, "movesets", None))
     while not b.over and b.turn < MAX_TURNS:
         if b.awaiting_replacement:
-            b.replace(b.rng.choice(b.replacement_options()))
+            opts = b.replacement_options()
+            pick = player_policy.replace(b, opts) if hasattr(player_policy, "replace") \
+                else b.rng.choice(opts)
+            b.replace(pick)
             continue
         b.begin_turn()
         b.play_turn(player_policy.choose(b, b.player_legal_actions()))

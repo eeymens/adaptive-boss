@@ -54,7 +54,7 @@ def test_wet_plus_lightning_reaction():
     wet.marks["islak"] = 3
     dry = compute_damage(data, fighter("simsek"), fighter("psisik"), data.moves["sok"])
     shocked = compute_damage(data, fighter("simsek"), wet, data.moves["sok"])
-    assert shocked == int(dry * 1.5)
+    assert shocked == int(dry * 2)
 
 
 def test_boss_moves_use_current_type():

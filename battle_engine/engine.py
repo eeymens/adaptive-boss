@@ -22,13 +22,16 @@ CRIT_MULT = 1.5
 START_ENERGY = 4
 PLAYER_MAX_ENERGY = 10
 ENERGY_REGEN = 2
+BOSS_ENERGY_REGEN = 2
+SPIKES_FRACTION = 0.08
 MARK_TURNS = 3
 STATUS_TURNS = {"yanik": 4, "zehir": 5, "sersem": 3, "korku": 2}  # kafa: 2-4, donmus: until it skips a turn
-BOSS_RESIST_STEP = 0.25
-BOSS_RESIST_CAP = 0.75
+BOSS_RESIST_STEP = 0.15
+BOSS_RESIST_CAP = 0.6
 SWITCH_PRIORITY = 10
+BOSS_DOT_MULT = 0.5  # burn/poison/thorns are % of max HP; the boss's huge HP would make them broken
 
-REACTION_MULT = {"elektrosok": 1.5, "buhar": 0.5, "orman_yangini": 1.75, "tutulma": 1.5}
+REACTION_MULT = {"elektrosok": 2.0, "buhar": 0.5, "orman_yangini": 2.0, "tutulma": 1.5}
 REACTION_NAMES = {
     "elektrosok": "Elektroşok", "donma": "Donma", "buhar": "Buhar",
     "alev_firtinasi": "Alev Fırtınası", "orman_yangini": "Orman Yangını",
@@ -421,7 +424,10 @@ class Battle:
             if user.charged and mtype == "simsek":
                 user.charged = False
 
-        if target.protecting and not move.has("pierce_protect"):
+        if target.protecting and (e := move.effect("pierce_protect")):
+            dmg = max(1, int(dmg * e.get("fraction", 1.0)))
+            self.say("Delici! Koruma kısmen aşıldı.")
+        elif target.protecting:
             if user.passive == "sizma":
                 dmg = max(1, dmg // 2)
                 self.say("Sızma! Koruma yarı yarıya delindi.")
@@ -432,7 +438,8 @@ class Battle:
                     self.say(f"Ayna Zırh hasarı yansıttı! (-{back})")
                     self._apply_damage(user, back, attacker=None)
                 if target.thorns:
-                    back = max(1, int(user.max_hp * target.thorns))
+                    scale = BOSS_DOT_MULT if user.is_boss else 1.0
+                    back = max(1, int(user.max_hp * target.thorns * scale))
                     self.say(f"Dikenler batıyor! (-{back})")
                     self._apply_damage(user, back, attacker=None)
                 return False
@@ -515,6 +522,12 @@ class Battle:
                     self._clear_status(user)
                     user.marks.clear()
                     self.say(f"{user.name} arındı.")
+            elif k == "clear_own_drops":
+                if any(v < 0 for v in user.stages.values()):
+                    for st, v in user.stages.items():
+                        if v < 0:
+                            user.stages[st] = 0
+                    self.say(f"{user.name} zayıflatmalardan kurtuldu.")
             elif k == "charge":
                 user.charged = True
                 self.say(f"{user.name} şarj oluyor!")
@@ -554,7 +567,7 @@ class Battle:
 
     def _apply_mark(self, target: Combatant, mark: str):
         # On the boss, Kök has no switch-lock meaning but still primes Orman Yangını.
-        target.marks[mark] = MARK_TURNS
+        target.marks[mark] = MARK_TURNS + (1 if mark == "islak" else 0)
         names = {"islak": "Islak", "kok": "Kök", "golge": "Gölge"}
         self.say(f"{target.name}: {names[mark]}")
 
@@ -624,7 +637,7 @@ class Battle:
         self.say(f"Geri gel {old.name}! Sahaya çık {new.name}!")
 
         if self.spikes:
-            dmg = max(1, int(new.max_hp * 0.10))
+            dmg = max(1, int(new.max_hp * SPIKES_FRACTION))
             self.say(f"{new.name} dikenlere bastı! (-{dmg})")
             self._apply_damage(new, dmg, attacker=None)
             if new.fainted:
@@ -649,13 +662,14 @@ class Battle:
             if c.fainted:
                 continue
             side = "boss" if c.is_boss else "player"
+            dot = BOSS_DOT_MULT if c.is_boss else 1.0
             if c.status == "yanik":
                 frac = 0.12 if c.burn_boost else 0.06
-                dmg = max(1, int(c.max_hp * frac))
+                dmg = max(1, int(c.max_hp * frac * dot))
                 self.say(f"{c.name} yanıyor! (-{dmg})")
                 self._apply_damage(c, dmg, attacker=None)
             elif c.status == "zehir":
-                dmg = max(1, int(c.max_hp * 0.04 * c.poison_counter))
+                dmg = max(1, int(c.max_hp * 0.04 * c.poison_counter * dot))
                 c.poison_counter += 1
                 self.say(f"{c.name} zehirden etkilendi! (-{dmg})")
                 self._apply_damage(c, dmg, attacker=None)
@@ -677,7 +691,7 @@ class Battle:
                 c.donmus_immune -= 1
 
         self.player_energy = min(PLAYER_MAX_ENERGY, self.player_energy + ENERGY_REGEN)
-        self.boss_energy = min(self.data.boss.max_energy, self.boss_energy + ENERGY_REGEN)
+        self.boss_energy = min(self.data.boss.max_energy, self.boss_energy + BOSS_ENERGY_REGEN)
         for attr in ("shell_cooldown", "tailwind", "player_heal_block", "spikes"):
             if getattr(self, attr):
                 setattr(self, attr, getattr(self, attr) - 1)

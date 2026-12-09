@@ -26,30 +26,59 @@ The full design doc (mechanics, archetypes, AI plan) is kept separately. The dat
 
 ```bash
 pip install pytest          # the engine itself has no dependencies
-python -m pytest            # 35 tests
+python -m pytest            # 37 tests
+python -m battle_engine.balance --n 400                            # archetype × boss matrix
 python -m battle_engine.cli --team kor dalga filiz --boss greedy   # play in the terminal
 python -m battle_engine.sim --n 1000 --player greedy --boss greedy # batch simulation
 ```
 
-## Baseline balance (scripted bots, 1000 battles each, team Kor/Dalga/Filiz)
+## Balance v1
 
-| Player bot | Boss bot | Player win % | Avg turns |
-|---|---|---|---|
-| random | random | 22.8 | 28.2 |
-| random | greedy | 0.2 | 9.7 |
-| greedy | random | 71.5 | 14.3 |
-| greedy | greedy | 0.0 | 8.6 |
+Five **archetype bots** (`battle_engine/bots.py`) each play one strategy from the design doc with their own team. They face three bosses:
 
-A greedy boss (max damage + resisting shell changes) crushes a greedy player. Part of that is intended, because a damage-only player is exactly what an adaptive boss should punish. The numbers still say the boss's raw stats are too high. They will be tuned against archetype bots (sweeper, wall, pivot, combo, control) in step 2.
+- **random**: uniform over legal actions.
+- **greedy**: maximum expected damage, and shell-changes when the matchup is bad. It does not adapt.
+- **counter**: a hand-written *adaptive* baseline. It counts the player's recent protects, switches and heals and plays the matching counter: Delici Vuruş against protect spam, İyileşme Engeli against healing, spikes, a team-aware shell and predict-hits against switching, and Arınma Dalgası/Temizleme against set-up and debuffs. The RL boss will have to beat it.
+
+The balance target is that every strategy is viable against a boss that does not adapt, while fixed strategies lose more often to a boss that does. That gap is the point of the game.
+
+`python -m battle_engine.balance --n 400` (player win % / avg turns):
+
+| Archetype (team) | vs greedy | vs counter |
+|---|---|---|
+| Sweeper (Kor, Pençe, Kadim) | 89.8% / 7.3 | 37.5% / 11.3 |
+| Wall (Filiz, Akrep, Çelik) | 90.2% / 22.8 | 68.5% / 30.4 |
+| Pivot (Esinti, Çelik, Dalga) | 100.0% / 10.3 | **0.0%** / 10.9 |
+| Combo (Dalga, Volt, Ayaz) | **21.5%** / 10.6 | 35.5% / 9.8 |
+| Control (Medyum, Şafak, Gece) | 76.8% / 14.7 | 51.2% / 15.2 |
+| **Mean** | **75.6%** | **38.6%** |
+
+Changes made to reach this point:
+
+- **Boss:** HP 650→600, ATK 100→65→70, DEF 95→80.
+- **Çelik:** HP 105, ATK 90, DEF 115, SPD 50 (was 100/85/130/45). It was in every team that won 100% of its fights.
+- **Burn, poison and thorns on the boss:** these scale with max HP, so the boss takes them at ×0.5.
+- **Boss status resistance:** grows 15% per application, capped at 60%.
+- **Tahmin Vuruşu:** now typeless, power 55. At 70 power the greedy boss picked it every turn and punished switches by accident.
+- **Delici Vuruş:** now typeless, and 60% of its damage goes through protect instead of 100%. Full pierce made Wall win either 0% or 100% of its fights, depending on energy.
+- **Temizleme:** costs 3 energy and also clears stat drops.
+- **Reactions:** Elektroşok and Orman Yangını ×2 (from ×1.5 and ×1.75). Wet lasts 4 turns on the boss.
+- **Spikes:** 8% per switch-in, 4 turns.
+
+Known open problems, left for the next steps on purpose:
+
+- **Pivot vs an adaptive boss is 0%.** The boss can become any of the 15 types and picks the one that threatens the whole team, and 3 heroes cannot cover 15 types. This is a design question: one fix is to telegraph the new type one turn early, another is a pivot-specific passive.
+- **Combo vs greedy is weak.** The greedy boss shells to a type that resists both water and the payoff types. A better combo bot (switching payoff type) or the RL boss will tell whether this is real.
 
 ## Roadmap
 
 1. ✅ Battle engine, data, tests, CLI, batch simulator
-2. Gymnasium environment + 5 archetype bots; balance pass
-3. In-fight player model (n-gram + archetype scores)
-4. Boss policy with MaskablePPO, with vs. without the player-model input (ablation)
-5. Archetype × boss win-rate matrix
-6. Godot 4 front-end, policy exported to ONNX
+2. ✅ 5 archetype bots + scripted adaptive boss; balance pass v1
+3. Gymnasium environment
+4. In-fight player model (n-gram + archetype scores)
+5. Boss policy with MaskablePPO, with vs. without the player-model input (ablation)
+6. Archetype × boss win-rate matrix for the trained boss
+7. Godot 4 front-end, policy exported to ONNX
 
 ## Layout
 
@@ -59,7 +88,9 @@ battle_engine/
   data.py      loads JSON into typed objects
   models.py    Combatant state + action types
   engine.py    Battle: turn resolution, damage, statuses, reactions, passives, shell change
-  policies.py  random / greedy / scripted bots (same interface the RL boss will use)
+  policies.py  random / greedy / counter (scripted adaptive) bosses, same interface the RL boss will use
+  bots.py      5 archetype player bots
+  balance.py   archetype × boss win-rate matrix
   sim.py       batch simulation
   cli.py       play in the terminal
 tests/
