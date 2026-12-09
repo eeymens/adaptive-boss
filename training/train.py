@@ -1,0 +1,152 @@
+"""Train the boss with MaskablePPO (sb3-contrib) in BossEnv.
+
+    python -m training.train --player-model on --seed 0 --steps 1000000 --out pm_on_s0
+
+Writes:
+    models/<out>.zip            final policy
+    runs/<out>/                 TensorBoard logs
+    results/curves/<out>.csv    periodic evaluation (every --eval-every steps, and at step 0)
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import os
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+from sb3_contrib import MaskablePPO
+from stable_baselines3.common.callbacks import BaseCallback
+from stable_baselines3.common.monitor import Monitor
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
+
+from battle_engine.envs import BossEnv, default_opponents
+
+ROOT = Path(__file__).resolve().parent.parent
+
+HYPERPARAMS = dict(
+    learning_rate=3e-4,
+    n_steps=1024,          # per env
+    batch_size=2048,
+    n_epochs=10,
+    gamma=0.99,
+    gae_lambda=0.95,
+    ent_coef=0.01,
+    clip_range=0.2,
+    policy_kwargs=dict(net_arch=[256, 256]),
+)
+
+EVAL_SEED_BASE = 1_000_000  # evaluation battles use seeds never drawn on purpose in training
+
+
+def make_env(use_player_model: bool, seed: int, rank: int):
+    def _init():
+        # BossEnv directly (not gym.make) so action_masks() stays reachable.
+        env = Monitor(BossEnv(use_player_model=use_player_model))
+        env.reset(seed=seed * 1000 + rank)
+        return env
+    return _init
+
+
+def evaluate_policy(model, use_player_model: bool, n_per_opponent: int = 50,
+                    opponents=None, seed_base: int = EVAL_SEED_BASE, deterministic: bool = True):
+    """Deterministic, masked play against each opponent. Returns a list of dict rows."""
+    env = BossEnv(use_player_model=use_player_model)
+    opponents = opponents or [o.name for o in default_opponents()]
+    rows = []
+    for name in opponents:
+        boss_wins = player_wins = 0
+        turns, returns = [], []
+        for i in range(n_per_opponent):
+            obs, _ = env.reset(seed=seed_base + i, options={"opponent": name})
+            ret, done = 0.0, False
+            while not done:
+                action, _ = model.predict(obs, action_masks=env.action_masks(),
+                                          deterministic=deterministic)
+                obs, r, term, trunc, info = env.step(int(action))
+                ret += r
+                done = term or trunc
+            boss_wins += info["winner"] == "boss"
+            player_wins += info["winner"] == "player"
+            turns.append(info["turn"])
+            returns.append(ret)
+        rows.append(dict(opponent=name, n=n_per_opponent,
+                         boss_win=boss_wins / n_per_opponent,
+                         player_win=player_wins / n_per_opponent,
+                         mean_turns=float(np.mean(turns)), mean_return=float(np.mean(returns))))
+    return rows
+
+
+class PeriodicEval(BaseCallback):
+    def __init__(self, every: int, n_per_opponent: int, use_player_model: bool, csv_path: Path):
+        super().__init__()
+        self.every, self.n = every, n_per_opponent
+        self.use_player_model = use_player_model
+        self.csv_path = csv_path
+        self.next_at = 0
+        self.t0 = time.time()
+
+    def _run(self):
+        rows = evaluate_policy(self.model, self.use_player_model, self.n)
+        new = not self.csv_path.exists()
+        with open(self.csv_path, "a", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=["step", *rows[0].keys()])
+            if new:
+                w.writeheader()
+            for r in rows:
+                w.writerow({"step": self.num_timesteps, **r})
+        mean_boss = np.mean([r["boss_win"] for r in rows])
+        self.logger.record("eval/boss_win_mean", mean_boss)
+        for r in rows:
+            self.logger.record(f"eval_boss_win/{r['opponent']}", r["boss_win"])
+        print(f"[eval] step={self.num_timesteps:>8d}  boss win (mean over opponents)="
+              f"{100 * mean_boss:5.1f}%  elapsed={time.time() - self.t0:6.0f}s", flush=True)
+
+    def _on_training_start(self):
+        if self.csv_path.exists():
+            self.csv_path.unlink()
+        self._run()
+        self.next_at = self.every
+
+    def _on_step(self) -> bool:
+        if self.num_timesteps >= self.next_at:
+            self._run()
+            self.next_at += self.every
+        return True
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--player-model", choices=("on", "off"), default="on")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--steps", type=int, default=1_000_000)
+    ap.add_argument("--out", default=None, help="run name (default pm_<on|off>_s<seed>)")
+    ap.add_argument("--n-envs", type=int, default=min(os.cpu_count() or 1, 8))
+    ap.add_argument("--eval-every", type=int, default=100_000)
+    ap.add_argument("--eval-n", type=int, default=50, help="battles per opponent per evaluation")
+    args = ap.parse_args()
+
+    name = args.out or f"pm_{args.player_model}_s{args.seed}"
+    use_pm = args.player_model == "on"
+    for d in ("models", "runs", "results/curves"):
+        (ROOT / d).mkdir(parents=True, exist_ok=True)
+
+    torch.set_num_threads(1)
+    fns = [make_env(use_pm, args.seed, i) for i in range(args.n_envs)]
+    venv = SubprocVecEnv(fns, start_method="fork") if args.n_envs > 1 else DummyVecEnv(fns)
+
+    model = MaskablePPO("MlpPolicy", venv, seed=args.seed, verbose=0, device="cpu",
+                        tensorboard_log=str(ROOT / "runs"), **HYPERPARAMS)
+    cb = PeriodicEval(args.eval_every, args.eval_n, use_pm, ROOT / "results/curves" / f"{name}.csv")
+    t0 = time.time()
+    model.learn(total_timesteps=args.steps, callback=cb, tb_log_name=name, reset_num_timesteps=True)
+    model.save(ROOT / "models" / f"{name}.zip")
+    venv.close()
+    dt = time.time() - t0
+    print(f"done: {name}  {model.num_timesteps} steps in {dt:.0f}s ({model.num_timesteps / dt:.0f} steps/s)")
+
+
+if __name__ == "__main__":
+    main()
