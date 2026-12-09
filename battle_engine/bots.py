@@ -115,6 +115,17 @@ class PivotBot(ArchetypeBot):
 
     def decide(self, battle, legal):
         hero, intent = battle.active_hero, battle.intent
+        data = battle.data
+        if intent.category == "kabuk" and intent.move_type:
+            # The boss announced its new type: get the best answer in now.
+            def taken(h):
+                return data.type_multiplier(intent.move_type, h.type)
+            options = [a for a in legal if isinstance(a, Switch) and battle.team[a.index].hp_ratio > 0.3]
+            if options:
+                best = min(options, key=lambda a: taken(battle.team[a.index]))
+                if taken(battle.team[best.index]) < taken(hero):
+                    return best
+            return None
         here = incoming_mult(battle, hero)
         if (intent.category == "agir" and here >= 1) or (intent.category in ATTACK_INTENTS and here >= 2):
             options = [a for a in legal if isinstance(a, Switch)

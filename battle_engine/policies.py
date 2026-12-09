@@ -121,13 +121,9 @@ class CounterBoss(GreedyBoss):
             return a
         # 5. Shell into the type that threatens the whole remaining team (not just the active hero).
         shells = [a for a in legal if isinstance(a, ShellChange)]
-        alive = [h for h in battle.team if not h.fainted]
-        if shells and alive:
-            def team_threat(tp):
-                return sum(data.type_multiplier(tp, h.type) - 0.5 * data.type_multiplier(h.type, tp)
-                           for h in alive)
-            best = max(shells, key=lambda a: team_threat(a.new_type))
-            if team_threat(best.new_type) > team_threat(boss.type) + 1:
+        if shells:
+            best = max(shells, key=lambda a: battle.team_threat(a.new_type, hero))
+            if battle.team_threat(best.new_type, hero) > battle.team_threat(boss.type, hero) + 1:
                 return best
         # 6. Switch spam: spikes, then predict-hits.
         if t["switch"] >= 0.3:

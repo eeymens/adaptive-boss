@@ -43,7 +43,7 @@
 
     {"id": "zehir_ignesi",      "name": "Zehir İğnesi",       "type": "zehir",    "category": "hafif",   "effects": [{"kind": "status", "status": "zehir", "chance": 0.3}]},
     {"id": "toksin",            "name": "Toksin",             "type": "zehir",    "category": "kontrol", "energy": 2, "effects": [{"kind": "status", "status": "zehir", "chance": 1.0}]},
-    {"id": "asit",              "name": "Asit",               "type": "zehir",    "category": "normal",  "effects": [{"kind": "stage", "stat": "def", "delta": -1, "target": "foe"}]},
+    {"id": "asit",              "name": "Asit",               "type": "zehir",    "category": "normal",  "power": 50, "effects": [{"kind": "stage", "stat": "def", "delta": -1, "target": "foe", "chance": 0.3}]},
     {"id": "panzehir",          "name": "Panzehir",           "type": "zehir",    "category": "destek",  "energy": 2, "effects": [{"kind": "cleanse"}, {"kind": "heal", "fraction": 0.2}]},
 
     {"id": "darbe",             "name": "Darbe",              "type": "dovus",    "category": "hafif"},
@@ -62,7 +62,7 @@
     {"id": "kabus",             "name": "Kâbus",              "type": "hayalet",  "category": "agir"},
 
     {"id": "isin",              "name": "Işın",               "type": "isik",     "category": "hafif"},
-    {"id": "kor_edici_parlama", "name": "Kör Edici Parlama",  "type": "isik",     "category": "kontrol", "energy": 2, "effects": [{"kind": "stage", "stat": "atk", "delta": -1, "target": "foe"}, {"kind": "stage", "stat": "spd", "delta": -1, "target": "foe"}]},
+    {"id": "kor_edici_parlama", "name": "Kör Edici Parlama",  "type": "isik",     "category": "kontrol", "energy": 3, "effects": [{"kind": "stage", "stat": "atk", "delta": -1, "target": "foe"}, {"kind": "stage", "stat": "spd", "delta": -1, "target": "foe"}]},
     {"id": "sifa_isigi",        "name": "Şifa Işığı",         "type": "isik",     "category": "destek",  "energy": 3, "effects": [{"kind": "heal", "fraction": 0.4}]},
     {"id": "gunes_mizragi",     "name": "Güneş Mızrağı",      "type": "isik",     "category": "agir"},
 

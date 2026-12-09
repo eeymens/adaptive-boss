@@ -25,8 +25,8 @@ The full design doc (mechanics, archetypes, AI plan) is kept separately. The dat
 ## Quick start
 
 ```bash
-pip install pytest          # the engine itself has no dependencies
-python -m pytest            # 37 tests
+pip install -r requirements.txt   # gymnasium + numpy (the engine alone needs nothing)
+python -m pytest            # 48 tests
 python -m battle_engine.balance --n 400                            # archetype × boss matrix
 python -m battle_engine.cli --team kor dalga filiz --boss greedy   # play in the terminal
 python -m battle_engine.sim --n 1000 --player greedy --boss greedy # batch simulation
@@ -46,35 +46,61 @@ The balance target is that every strategy is viable against a boss that does not
 
 | Archetype (team) | vs greedy | vs counter |
 |---|---|---|
-| Sweeper (Kor, Pençe, Kadim) | 89.8% / 7.3 | 37.5% / 11.3 |
-| Wall (Filiz, Akrep, Çelik) | 90.2% / 22.8 | 68.5% / 30.4 |
-| Pivot (Esinti, Çelik, Dalga) | 100.0% / 10.3 | **0.0%** / 10.9 |
-| Combo (Dalga, Volt, Ayaz) | **21.5%** / 10.6 | 35.5% / 9.8 |
-| Control (Medyum, Şafak, Gece) | 76.8% / 14.7 | 51.2% / 15.2 |
-| **Mean** | **75.6%** | **38.6%** |
+| Sweeper (Kor, Pençe, Kadim) | 98.8% / 5.5 | 51.0% / 17.8 |
+| Wall (Filiz, Akrep, Çelik) | 73.5% / 24.1 | 62.3% / 28.4 |
+| Pivot (Esinti, Çelik, Dalga) | 16.2% / 11.0 | 48.5% / 11.9 |
+| Combo (Dalga, Volt, Ayaz) | 32.0% / 7.8 | 32.0% / 7.8 |
+| Control (Medyum, Şafak, Gece) | 96.5% / 17.4 | 79.5% / 25.5 |
+| **Mean** | **63.4%** | **54.6%** |
+
+Hand-balancing against scripted bots tops out here. Results swing a lot with team and seed, because the bots are deterministic. The next real measurement is the trained boss against these bots.
 
 Changes made to reach this point:
 
-- **Boss:** HP 650→600, ATK 100→65→70, DEF 95→80.
+- **Boss:** HP 650→500, ATK 100→55, DEF 95→75. It **picks its starting type after seeing your team**, choosing the type that threatens the team most. With a fixed Psychic start, a single Dark hero (immune to it) carried the whole fight. Shell changes still unlock in phase 2.
+- **Shell change announces the new type** in the telegraph before you choose (design decision for pivot play).
 - **Çelik:** HP 105, ATK 90, DEF 115, SPD 50 (was 100/85/130/45). It was in every team that won 100% of its fights.
 - **Burn, poison and thorns on the boss:** these scale with max HP, so the boss takes them at ×0.5.
 - **Boss status resistance:** grows 15% per application, capped at 60%.
-- **Tahmin Vuruşu:** now typeless, power 55. At 70 power the greedy boss picked it every turn and punished switches by accident.
-- **Delici Vuruş:** now typeless, and 60% of its damage goes through protect instead of 100%. Full pierce made Wall win either 0% or 100% of its fights, depending on energy.
+- **Tahmin Vuruşu:** typeless, power 55. At 70 power the greedy boss picked it every turn and punished switches by accident.
+- **Delici Vuruş:** typeless, and 60% of its damage goes through protect. Full pierce made Wall win either 0% or 100% of its fights.
 - **Temizleme:** costs 3 energy and also clears stat drops.
-- **Reactions:** Elektroşok and Orman Yangını ×2 (from ×1.5 and ×1.75). Wet lasts 4 turns on the boss.
+- **Reactions:** Elektroşok and Orman Yangını ×2. Wet lasts 4 turns on the boss.
+- **Asit:** power 50, and its DEF drop is now a 30% chance. Stacking DEF −3 won fights on its own.
+- **Kör Edici Parlama:** costs 3 energy.
 - **Spikes:** 8% per switch-in, 4 turns.
 
-Known open problems, left for the next steps on purpose:
+Known open problems:
 
-- **Pivot vs an adaptive boss is 0%.** The boss can become any of the 15 types and picks the one that threatens the whole team, and 3 heroes cannot cover 15 types. This is a design question: one fix is to telegraph the new type one turn early, another is a pivot-specific passive.
-- **Combo vs greedy is weak.** The greedy boss shells to a type that resists both water and the payoff types. A better combo bot (switching payoff type) or the RL boss will tell whether this is real.
+- **Control is the strongest fixed strategy.** It wins 80% even against the adaptive script, because confusion self-hits and ATK drops trade well against a boss that cleans only every few turns.
+- **Combo and Pivot are the weakest against greedy.** Greedy's start type and shells happen to resist their main attacks.
+
+## Gymnasium environment
+
+`battle_engine/envs/boss_env.py`: **the agent is the boss.** One step is one battle turn.
+
+- **Action:** `Discrete(23)`, the 8 boss moves plus a shell change into each of the 15 types. Use `env.action_masks()` (the MaskablePPO / sb3-contrib convention), which is also returned as `info["action_mask"]`. An illegal action costs −0.1 and is replaced by a legal one.
+- **Observation:** `Box(145,)` in [−1, 1]. It contains:
+  - boss state, including type, stages, status, marks, phase, cooldown and resistances
+  - the active hero, as species and type one-hots plus its state
+  - the bench
+  - globals
+  - **player-model features** (`battle_engine/player_model.py`): decayed rates of protect-when-attacked, switch, heal, set-up, control, heavy, reaction set-up and switch-on-shell, plus the last action category. Pass `use_player_model=False` to zero them; this is the ablation.
+- **Reward:** ±1 for a win or loss, plus 0.5 × the per-turn HP swing (team HP fraction removed minus boss HP fraction lost). A small per-turn penalty applies after turn 25, and −0.5 if the fight is cut off at 100 turns.
+- **Opponents:** the 5 archetype bots with their teams, the same bots with random teams, a greedy player and a random player, sampled by weight. Pin one with `reset(options={"opponent": name})`.
+- **Speed:** ~9,000 steps/s on one CPU core. A masked-random boss wins ~0.6% of fights, which is the floor the trained boss starts from.
+
+```python
+import gymnasium as gym
+import battle_engine.envs  # registers AdaptiveBoss-v0
+env = gym.make("AdaptiveBoss-v0")
+```
 
 ## Roadmap
 
 1. ✅ Battle engine, data, tests, CLI, batch simulator
 2. ✅ 5 archetype bots + scripted adaptive boss; balance pass v1
-3. Gymnasium environment
+3. ✅ Gymnasium environment (boss as agent, action masks, player-model features v0)
 4. In-fight player model (n-gram + archetype scores)
 5. Boss policy with MaskablePPO, with vs. without the player-model input (ablation)
 6. Archetype × boss win-rate matrix for the trained boss
@@ -91,6 +117,8 @@ battle_engine/
   policies.py  random / greedy / counter (scripted adaptive) bosses, same interface the RL boss will use
   bots.py      5 archetype player bots
   balance.py   archetype × boss win-rate matrix
+  player_model.py  in-fight player features (v0)
+  envs/        Gymnasium env (AdaptiveBoss-v0)
   sim.py       batch simulation
   cli.py       play in the terminal
 tests/

@@ -1,0 +1,233 @@
+"""Gymnasium environment where the agent IS the boss.
+
+Each step = one battle turn: the agent picks the boss's action (that becomes the
+telegraphed intent), a scripted opponent bot answers, the turn resolves.
+
+    from battle_engine.envs import BossEnv
+    env = BossEnv()
+    obs, info = env.reset(seed=0)
+    mask = env.action_masks()          # MaskablePPO (sb3-contrib) reads this
+
+Action space: Discrete(len(boss moves) + 15). The first ids are the boss's moves in
+boss.json order, the rest are ShellChange(type) in types.json order.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Callable
+
+import gymnasium as gym
+import numpy as np
+from gymnasium import spaces
+
+from .. import player_model
+from ..bots import ARCHETYPES
+from ..data import load_data
+from ..engine import Battle
+from ..models import ShellChange, UseMove
+from ..policies import GreedyPlayer, RandomPolicy
+
+STATUSES = ("yanik", "zehir", "sersem", "donmus", "kafa", "korku")
+MARKS = ("islak", "kok", "golge")
+
+WIN_REWARD = 1.0
+LOSS_REWARD = -1.0
+TRUNCATION_REWARD = -0.5
+INVALID_ACTION_PENALTY = -0.1
+HP_SHAPING = 0.5          # x (team HP fraction removed - boss HP fraction lost) each turn
+LONG_FIGHT_TURN = 25
+LONG_FIGHT_PENALTY = 0.002  # per turn beyond LONG_FIGHT_TURN
+
+
+@dataclass(frozen=True)
+class Opponent:
+    """A player bot plus the team it uses. team=None samples 3 random characters."""
+    name: str
+    make_policy: Callable[[], object]
+    team: tuple | None = None
+    weight: float = 1.0
+
+
+def default_opponents() -> list[Opponent]:
+    opps = [Opponent(name, cls, cls.team) for name, cls in ARCHETYPES.items()]
+    # the same strategies with random teams, so the boss can't just memorise 5 teams
+    opps += [Opponent(f"{name}_rastgele", cls, None, 0.5) for name, cls in ARCHETYPES.items()
+             if name != "kombo"]  # combo logic needs its moveset
+    opps += [Opponent("greedy_rastgele", GreedyPlayer, None, 1.0),
+             Opponent("random_rastgele", RandomPolicy, None, 0.5)]
+    return opps
+
+
+class _ExternalBoss:
+    """Boss policy whose next action is set by the environment."""
+
+    def __init__(self):
+        self.next = None
+
+    def choose(self, battle, legal):
+        return self.next
+
+
+@dataclass
+class _Tracker:
+    team_hp: float = 1.0
+    boss_hp: float = 1.0
+    stats: dict = field(default_factory=dict)
+
+
+class BossEnv(gym.Env):
+    metadata = {"render_modes": ["ansi"]}
+
+    def __init__(self, opponents: list[Opponent] | None = None, *, use_player_model: bool = True,
+                 max_turns: int = 100, render_mode: str | None = None, data=None):
+        self.data = data or load_data()
+        self.opponents = opponents or default_opponents()
+        self.use_player_model = use_player_model
+        self.max_turns = max_turns
+        self.render_mode = render_mode
+
+        self.types = list(self.data.types)
+        self.species = list(self.data.species)
+        self.boss_moves = list(self.data.boss.moves)
+        self.actions = [UseMove(m) for m in self.boss_moves] + [ShellChange(t) for t in self.types]
+        self._action_index = {a: i for i, a in enumerate(self.actions)}
+
+        self.action_space = spaces.Discrete(len(self.actions))
+        self.observation_space = spaces.Box(-1.0, 1.0, shape=(self.obs_size,), dtype=np.float32)
+
+        self.battle: Battle | None = None
+        self.opponent: Opponent | None = None
+        self.player = None
+        self._boss = _ExternalBoss()
+        self._t = _Tracker()
+        self._last_log: list[str] = []
+
+    # ---- sizes --------------------------------------------------------------
+
+    @property
+    def obs_size(self) -> int:
+        nt, ns = len(self.data.types), len(self.data.species)
+        boss = 1 + 1 + nt + 3 + len(STATUSES) + 1 + len(MARKS) + 3 + 1 + len(STATUSES)
+        hero = 1 + ns + nt + 3 + len(STATUSES) + 1 + len(MARKS) + 4
+        bench = 2 * (1 + 1 + nt)
+        glob = 5
+        return boss + hero + bench + glob + player_model.N_FEATURES
+
+    # ---- gym API --------------------------------------------------------------
+
+    def reset(self, *, seed: int | None = None, options: dict | None = None):
+        super().reset(seed=seed)
+        options = options or {}
+        if "opponent" in options:
+            self.opponent = next(o for o in self.opponents if o.name == options["opponent"])
+        else:
+            w = np.array([o.weight for o in self.opponents], dtype=np.float64)
+            self.opponent = self.opponents[self.np_random.choice(len(self.opponents), p=w / w.sum())]
+        team = list(options.get("team") or self.opponent.team or
+                    self.np_random.choice(self.species, size=3, replace=False).tolist())
+        self.player = self.opponent.make_policy()
+        self.battle = Battle(team, seed=int(self.np_random.integers(2**31)), data=self.data,
+                             boss_policy=self._boss, movesets=getattr(self.player, "movesets", None))
+        self._t = _Tracker(team_hp=self._team_hp(), boss_hp=self.battle.boss.hp_ratio)
+        self._last_log = []
+        return self._obs(), self._info()
+
+    def step(self, action):
+        b = self.battle
+        if b is None or b.over:
+            raise RuntimeError("reset() first")
+        reward = 0.0
+        chosen = self.actions[int(action)]
+        legal = b.boss_legal_actions()
+        invalid = chosen not in legal
+        if invalid:
+            reward += INVALID_ACTION_PENALTY
+            chosen = legal[0]
+
+        self._boss.next = chosen
+        b.begin_turn()
+        log = b.play_turn(self.player.choose(b, b.player_legal_actions()))
+        while b.awaiting_replacement and not b.over:
+            opts = b.replacement_options()
+            pick = self.player.replace(b, opts) if hasattr(self.player, "replace") \
+                else opts[int(self.np_random.integers(len(opts)))]
+            log += b.replace(pick)
+        self._last_log = log
+
+        team_hp, boss_hp = self._team_hp(), b.boss.hp_ratio
+        reward += HP_SHAPING * ((self._t.team_hp - team_hp) - (self._t.boss_hp - boss_hp))
+        self._t.team_hp, self._t.boss_hp = team_hp, boss_hp
+        if b.turn > LONG_FIGHT_TURN:
+            reward -= LONG_FIGHT_PENALTY
+
+        terminated = b.over
+        truncated = not terminated and b.turn >= self.max_turns
+        if terminated:
+            reward += WIN_REWARD if b.winner == "boss" else LOSS_REWARD
+        elif truncated:
+            reward += TRUNCATION_REWARD
+
+        info = self._info()
+        info["invalid_action"] = invalid
+        return self._obs(), float(reward), terminated, truncated, info
+
+    def action_masks(self) -> np.ndarray:
+        mask = np.zeros(len(self.actions), dtype=bool)
+        for a in self.battle.boss_legal_actions():
+            mask[self._action_index[a]] = True
+        return mask
+
+    def render(self):
+        if self.render_mode == "ansi":
+            return "\n".join(self._last_log)
+        return None
+
+    # ---- observation ------------------------------------------------------------
+
+    def _team_hp(self) -> float:
+        team = self.battle.team
+        return sum(max(h.hp, 0) for h in team) / sum(h.max_hp for h in team)
+
+    def _onehot(self, value, options) -> list[float]:
+        return [1.0 if value == o else 0.0 for o in options]
+
+    def _status_block(self, c) -> list[float]:
+        return (self._onehot(c.status, STATUSES) + [min(c.status_turns, 5) / 5]
+                + [min(c.marks.get(m, 0), 4) / 4 for m in MARKS])
+
+    def _obs(self) -> np.ndarray:
+        b = self.battle
+        boss, hero = b.boss, b.active_hero
+        st = lambda c: [c.stages[s] / 3 for s in ("atk", "def", "spd")]
+
+        v: list[float] = []
+        # boss
+        v += [boss.hp_ratio, b.boss_energy / self.data.boss.max_energy]
+        v += self._onehot(boss.type, self.types) + st(boss) + self._status_block(boss)
+        v += self._onehot(b.phase, (1, 2, 3)) + [min(b.shell_cooldown, 4) / 4]
+        v += [min(boss.status_resist.get(s, 0), 4) / 4 for s in STATUSES]
+        # active hero
+        v += [hero.hp_ratio] + self._onehot(hero.id, self.species) + self._onehot(hero.type, self.types)
+        v += st(hero) + self._status_block(hero)
+        v += [min(hero.protect_streak, 2) / 2, float(hero.must_recharge), float(hero.charged),
+              float(any(self.data.moves[m].category == "koruma" for m in hero.moves))]
+        # bench (2 slots, team order)
+        bench = [h for i, h in enumerate(b.team) if i != b.active]
+        for i in range(2):
+            if i < len(bench):
+                h = bench[i]
+                v += [float(not h.fainted), h.hp_ratio] + self._onehot(h.type, self.types)
+            else:
+                v += [0.0, 0.0] + [0.0] * len(self.types)
+        # globals
+        v += [b.player_energy / 10, b.tailwind / 3, b.player_heal_block / 3, b.spikes / 4,
+              min(b.turn, self.max_turns) / self.max_turns]
+        # player model (zeros in the ablation)
+        pm = player_model.features(b) if self.use_player_model else np.zeros(player_model.N_FEATURES)
+        obs = np.concatenate([np.asarray(v, dtype=np.float32), pm.astype(np.float32)])
+        return np.clip(obs, -1.0, 1.0)
+
+    def _info(self) -> dict:
+        b = self.battle
+        return {"action_mask": self.action_masks(), "turn": b.turn, "winner": b.winner,
+                "opponent": self.opponent.name, "team": [h.id for h in b.team]}

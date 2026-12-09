@@ -131,6 +131,7 @@ class Battle:
         self.team = [self._make_hero(cid, movesets.get(cid)) for cid in team]
         self.active = 0
         self.boss = self._make_boss()
+        self.boss.type = self.choose_start_type()
         self.player_energy = START_ENERGY
         self.boss_energy = START_ENERGY
         self.turn = 0
@@ -165,6 +166,19 @@ class Battle:
         b = self.data.boss
         return Combatant(id=b.id, name=b.name, type=b.type, max_hp=b.hp, atk=b.atk,
                          def_=b.def_, spd=b.spd, passive=None, moves=list(b.moves), is_boss=True)
+
+    def team_threat(self, boss_type: str, active: Combatant | None = None) -> float:
+        """How good a boss type is against the player's living team: offense minus
+        defense per hero, the active hero counted double."""
+        mult = self.data.type_multiplier
+        return sum((2 if h is active else 1) * (mult(boss_type, h.type) - mult(h.type, boss_type))
+                   for h in self.team if not h.fainted)
+
+    def choose_start_type(self) -> str:
+        """The boss sees the player's team before the fight and starts in the type that
+        threatens it most (ties: data order). This also stops a single immune hero from
+        walling a fixed starting type."""
+        return max(self.data.types, key=lambda t: self.team_threat(t))
 
     # ---- queries ----------------------------------------------------------
 
@@ -239,7 +253,9 @@ class Battle:
 
     def _make_intent(self, action) -> Intent:
         if isinstance(action, ShellChange):
-            return Intent("kabuk", None)
+            # Pivot fix (design decision): the new type is announced before the player
+            # chooses, so they can switch into an answer while the boss spends its turn.
+            return Intent("kabuk", action.new_type)
         move = self.data.moves[action.move_id]
         reveal = None
         if self.active_hero.passive == "ongoru" and move.is_damaging:
@@ -556,6 +572,8 @@ class Battle:
             elif k == "mark":
                 self._apply_mark(target, e["mark"])
             elif k == "stage" and e.get("target") == "foe":
+                if self.rng.random() >= e.get("chance", 1.0):
+                    continue
                 if target.change_stage(e["stat"], e["delta"]):
                     self.say(f"{target.name} {e['stat'].upper()} {e['delta']:+d}")
             elif k == "clear_foe_boosts":

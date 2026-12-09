@@ -153,15 +153,20 @@ def test_greedy_battles_finish():
 
 
 def test_counter_boss_pierces_protect_spam():
-    from battle_engine.bots import WallBot
     from battle_engine.policies import CounterBoss
-    b = Battle(list(WallBot.team), seed=1, boss_policy=CounterBoss())
-    bot = WallBot()
+
+    class ProtectSpammer:
+        def choose(self, battle, legal):
+            if battle.intent.category in ("saldiri", "agir") and UseMove("kalkan") in legal \
+                    and battle.active_hero.protect_streak == 0:
+                return UseMove("kalkan")
+            return next(a for a in legal if isinstance(a, UseMove) and a.move_id != "kalkan")
+
+    b = Battle(["hoyuk"], seed=1, boss_policy=CounterBoss(),
+               movesets={"hoyuk": ["kalkan", "tas_atisi"]})
+    bot = ProtectSpammer()
     used = set()
-    while not b.over and b.turn < 60:
-        if b.awaiting_replacement:
-            b.replace(bot.replace(b, b.replacement_options()))
-            continue
+    while not b.over and b.turn < 40:
         b.begin_turn()
         used.add(getattr(b._boss_action, "move_id", "shell"))
         b.play_turn(bot.choose(b, b.player_legal_actions()))
@@ -175,3 +180,10 @@ def test_archetype_bots_only_pick_legal_actions():
         for seed in range(10):
             winner, _ = run_battle(list(bot_cls.team), bot_cls(), CounterBoss(), seed)
             assert winner in ("player", "boss")
+
+
+def test_shell_change_announces_new_type():
+    b = make_battle(boss_actions=[ShellChange("simsek")])
+    b.phase = 2
+    intent = b.begin_turn()
+    assert intent.category == "kabuk" and intent.move_type == "simsek"

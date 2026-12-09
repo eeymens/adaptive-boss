@@ -42,7 +42,7 @@ Action = UseMove | Switch | ShellChange | Recharge
 class Intent:
     """What the boss telegraphs before the player chooses."""
     category: str            # saldiri | agir | kontrol | destek | kabuk
-    move_type: str | None    # only revealed with the Öngörü passive
+    move_type: str | None    # attack type with Öngörü; always the new type for 'kabuk'
 
 
 # ---- fighter -------------------------------------------------------------

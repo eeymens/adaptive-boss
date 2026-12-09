@@ -89,7 +89,10 @@ def main():
         print("SEN   " + describe(b.active_hero, data) + f"  EN {b.player_energy}")
         bench = [h for i, h in enumerate(b.team) if i != b.active]
         print("Yedek " + " | ".join(f"{h.name} {h.hp}/{h.max_hp}" for h in bench))
-        reveal = f" [{data.type_names[intent.move_type]}]" if intent.move_type else ""
+        if intent.category == "kabuk" and intent.move_type:
+            reveal = f" Yeni tür: {data.type_names[intent.move_type]}!"
+        else:
+            reveal = f" [{data.type_names[intent.move_type]}]" if intent.move_type else ""
         print(f"\n{b.boss.name} {INTENT_TEXT.get(intent.category, intent.category)}{reveal}")
 
         legal = b.player_legal_actions()

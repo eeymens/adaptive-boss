@@ -24,4 +24,5 @@ class FixedRNG:
 def make_battle(team=("kor", "dalga", "filiz"), boss_actions=(), rng_value=0.99, **kw):
     b = Battle(list(team), seed=0, boss_policy=ScriptedPolicy(boss_actions), **kw)
     b.rng = FixedRNG(rng_value)
+    b.boss.type = "psisik"  # fixed type so unit tests don't depend on the start-type rule
     return b
