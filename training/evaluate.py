@@ -107,7 +107,11 @@ def main():
     ap.add_argument("--tag", default="", help="suffix for output files, e.g. _random_teams")
     ap.add_argument("--summarize-only", action="store_true",
                     help="rebuild the tables from an existing results/eval_raw.csv")
+    ap.add_argument("--exp2", action="store_true", help="Experiment 2 evaluation (see below)")
+    ap.add_argument("--workers", type=int, default=1, help="--exp2: parallel bosses")
     args = ap.parse_args()
+    if args.exp2:
+        return main_exp2(args)
     data = load_data()
     out = ROOT / "results"
     out.mkdir(exist_ok=True)
@@ -213,6 +217,280 @@ def summarize(raw, out, opponents=OPPONENTS, tag=""):
         (out / f"pm_effect{tag}.md").write_text(
             "Player win rate in percentage points; negative = the player-model boss is stronger.\n\n"
             + "\n".join(md) + "\n")
+
+
+
+# ==== Experiment 2: non-stationary opponents ==========================================
+#
+#     python -m training.evaluate --exp2 --n 400 --workers 2
+#
+# Bosses: Greedy, Counter, models/exp2_<off|on|oracle>_s<seed>.zip (RL-off/on/oracle) and
+# the Experiment 1 models models/pm_<on|off>_s<seed>.zip (v1-off/v1-on, for the regression
+# check). Opponents: the 7 old ones, the 4 single-archetype random-team bots (reference
+# distributions for the adaptation curve), the 16 switching/mixed TRAIN opponents and the
+# 8 HELD-OUT ones. Writes results/exp2_*.csv|md; training.plots draws the figures.
+
+from battle_engine.envs.boss_env import (HELD_OUT_PAIRS, TRAIN_PAIRS,  # noqa: E402
+                                         heldout_opponents, train_opponents)
+
+RANDOM_TEAM_SINGLES = ["supurucu_rastgele", "duvar_rastgele", "pivot_rastgele", "kontrol_rastgele"]
+EXP2_SWITCH = [f"switch_{a}_{b}" for a, b in TRAIN_PAIRS]
+EXP2_MIX = [f"mix_{a}_{b}" for a, b in TRAIN_PAIRS]
+EXP2_HELDOUT = ([f"switch_{a}_{b}" for a, b in HELD_OUT_PAIRS]
+                + [f"mix_{a}_{b}" for a, b in HELD_OUT_PAIRS])
+EXP2_OPPONENTS = OPPONENTS + RANDOM_TEAM_SINGLES + EXP2_SWITCH + EXP2_MIX + EXP2_HELDOUT
+GROUPS = ("old", "switching", "mixed", "held-out")
+EXP2_LABELS = ("Greedy", "Counter", "v1-off", "v1-on", "RL-off", "RL-on", "RL-oracle")
+ADAPT_REL = range(-4, 11)     # turns relative to the switch turn in the adaptation curve
+ADAPT_MAX_TURN = 30
+
+
+def group_of(name: str) -> str:
+    """Opponent group used in Experiment 2 tables ('' for opponents outside the 4 groups)."""
+    if name in OPPONENTS:
+        return "old"
+    if name in EXP2_HELDOUT:
+        return "held-out"
+    if name in EXP2_SWITCH:
+        return "switching"
+    if name in EXP2_MIX:
+        return "mixed"
+    if name in RANDOM_TEAM_SINGLES:
+        return "single-random-team"
+    return ""
+
+
+def action_key(a) -> str:
+    return "shell_change" if isinstance(a, ShellChange) else a.move_id
+
+
+class TracingBoss:
+    """Records the boss action of every turn (and passes the opponent to oracle bosses)."""
+
+    def __init__(self, inner):
+        self.inner = inner
+        self.trace = []
+
+    def set_opponent(self, player):
+        if hasattr(self.inner, "set_opponent"):
+            self.inner.set_opponent(player)
+
+    def choose(self, battle, legal):
+        a = self.inner.choose(battle, legal)
+        self.trace.append((battle.turn, action_key(a)))
+        return a
+
+
+def play_traced(boss_policy, opponent, seed, data):
+    """Like play(), but returns (winner, turns, [(turn, action)], switch_turn or None)."""
+    rng = np.random.default_rng(seed)
+    team = list(opponent.team or rng.choice(list(data.species), size=3, replace=False).tolist())
+    player = opponent.make_policy()
+    boss = TracingBoss(boss_policy)
+    boss.set_opponent(player)
+    b = Battle(team, seed=seed, data=data, boss_policy=boss,
+               movesets=getattr(player, "movesets", None))
+    while not b.over and b.turn < MAX_TURNS:
+        b.begin_turn()
+        b.play_turn(player.choose(b, b.player_legal_actions()))
+        while b.awaiting_replacement and not b.over:
+            opts = b.replacement_options()
+            pick = player.replace(b, opts) if hasattr(player, "replace") \
+                else opts[int(rng.integers(len(opts)))]
+            b.replace(pick)
+    return b.winner or "draw", b.turn, boss.trace, getattr(player, "switch_turn", None)
+
+
+def _exp2_bosses(models_dir: Path):
+    """(label, variant, seed, factory). Factories are picklable-free: built in the worker."""
+    out = [("Greedy", "", "", ("greedy", None)), ("Counter", "", "", ("counter", None))]
+    for p in sorted(models_dir.glob("pm_*_s*.zip")):
+        m = re.match(r"pm_(on|off)_s(\d+)$", p.stem)
+        if m:
+            out.append((f"v1-{m.group(1)}", m.group(1), m.group(2), ("model", str(p))))
+    for p in sorted(models_dir.glob("exp2_*_s*.zip")):
+        m = re.match(r"exp2_(off|on|oracle)_s(\d+)$", p.stem)
+        if m:
+            out.append((f"RL-{m.group(1)}", m.group(1), m.group(2), ("model", str(p))))
+    return out
+
+
+def _make_boss(spec, variant):
+    kind, path = spec
+    if kind == "greedy":
+        return GreedyBoss()
+    if kind == "counter":
+        return CounterBoss()
+    return TrainedBoss(path, use_player_model=variant in ("on", "oracle"), use_oracle=variant == "oracle")
+
+
+def _eval_one(job):
+    """Worker: one boss against every Experiment 2 opponent."""
+    label, variant, seed, spec, n, opponents = job
+    import torch
+    torch.set_num_threads(1)
+    data = load_data()
+    opps = {o.name: o for o in train_opponents() + heldout_opponents()}
+    boss = _make_boss(spec, variant)
+    raw, turn_rows = [], collections.Counter()
+    for name in opponents:
+        res, turns = collections.Counter(), []
+        for i in range(n):
+            w, t, trace, sw = play_traced(boss, opps[name], SEED_BASE + i, data)
+            res[w] += 1
+            turns.append(t)
+            for turn, a in trace:
+                if turn <= ADAPT_MAX_TURN:
+                    rel = "" if sw is None else turn - sw
+                    turn_rows[(name, turn, rel, a)] += 1
+        raw.append(dict(boss=label, variant=variant, seed=seed, opponent=name, group=group_of(name),
+                        n=n, player_win=res["player"] / n, boss_win=res["boss"] / n,
+                        draw=res["draw"] / n, mean_turns=float(np.mean(turns))))
+    turns_out = [dict(boss=label, variant=variant, seed=seed, opponent=o, turn=t, rel_turn=r,
+                      action=a, count=c) for (o, t, r, a), c in sorted(turn_rows.items(), key=str)]
+    print(f"{label:9s} seed={seed or '-':>2}  mean player win "
+          f"{100 * np.mean([r['player_win'] for r in raw]):5.1f}%", flush=True)
+    return raw, turns_out
+
+
+def main_exp2(args):
+    import multiprocessing as mp
+
+    out = ROOT / "results"
+    out.mkdir(exist_ok=True)
+    if not args.summarize_only:
+        jobs = [(label, var, seed, spec, args.n, EXP2_OPPONENTS)
+                for label, var, seed, spec in _exp2_bosses(ROOT / args.models)]
+        if args.workers > 1:
+            with mp.get_context("fork").Pool(args.workers) as pool:
+                results = pool.map(_eval_one, jobs, chunksize=1)
+        else:
+            results = [_eval_one(j) for j in jobs]
+        write_csv(out / "exp2_eval_raw.csv", [r for raw, _ in results for r in raw])
+        write_csv(out / "exp2_turn_actions.csv", [r for _, t in results for r in t])
+    import pandas as pd
+    raw = pd.read_csv(out / "exp2_eval_raw.csv", dtype={"seed": str}, keep_default_na=False)
+    turns = pd.read_csv(out / "exp2_turn_actions.csv", dtype={"seed": str, "rel_turn": str},
+                        keep_default_na=False)
+    summarize_exp2(raw, turns, out)
+
+
+def _fmt(vals, turns):
+    vals = np.asarray(vals, float) * 100
+    if len(vals) > 1:
+        return f"{vals.mean():.1f}±{vals.std(ddof=1):.1f}% / {np.mean(turns):.1f}"
+    return f"{vals.mean():.1f}% / {np.mean(turns):.1f}"
+
+
+def summarize_exp2(raw, turns, out):
+    labels = [b for b in EXP2_LABELS if (raw.boss == b).any()]
+    cols = [o for o in EXP2_OPPONENTS if (raw.opponent == o).any()]
+
+    # ---- 1. full table: boss x opponent ------------------------------------------------
+    table, md = [], []
+    for part, names in (("old 7", OPPONENTS), ("single archetype, random team", RANDOM_TEAM_SINGLES),
+                        ("switching (TRAIN)", EXP2_SWITCH), ("mixed p=0.7 (TRAIN)", EXP2_MIX),
+                        ("HELD-OUT", EXP2_HELDOUT)):
+        names = [o for o in names if o in cols]
+        md += [f"\n**{part}**\n", "| Boss | " + " | ".join(names) + " | **mean** |",
+               "|---|" + "---|" * (len(names) + 1)]
+        for b in labels:
+            cells = []
+            for o in names:
+                s = raw[(raw.boss == b) & (raw.opponent == o)]
+                cells.append(_fmt(s.player_win, s.mean_turns))
+                table.append(dict(boss=b, opponent=o, group=group_of(o), n_seeds=len(s),
+                                  player_win_mean=100 * s.player_win.mean(),
+                                  player_win_std=100 * s.player_win.std(ddof=1) if len(s) > 1 else 0.0,
+                                  turns_mean=s.mean_turns.mean()))
+            per_seed = raw[(raw.boss == b) & raw.opponent.isin(names)].groupby("seed").player_win.mean()
+            md.append(f"| {b} | " + " | ".join(cells) + f" | **{_fmt(per_seed, [0])[:-6]}** |")
+    write_csv(out / "exp2_eval_table.csv", table)
+    (out / "exp2_eval_table.md").write_text(
+        "Player win rate (mean±std over training seeds) / mean turns, 400 battles per cell. "
+        "Lower = stronger boss.\n" + "\n".join(md) + "\n")
+
+    # ---- 2. group means per seed, and the on/oracle effects ---------------------------
+    gm = (raw[raw.group.isin(GROUPS)].groupby(["boss", "seed", "group"]).player_win.mean() * 100
+          ).reset_index()
+    write_csv(out / "exp2_group_means.csv", gm.to_dict("records"))
+    eff, md = [], ["| Comparison | Group | A | B | A − B (pp) | 95% CI (Welch t) |",
+                   "|---|---|---|---|---|---|"]
+    comparisons = [("RL-on", "RL-off"), ("RL-oracle", "RL-off"), ("RL-oracle", "RL-on"),
+                   ("RL-off", "v1-off"), ("RL-on", "v1-on")]
+    for a_lab, b_lab in comparisons:
+        for g in GROUPS + ("all",):
+            sel = gm if g == "all" else gm[gm.group == g]
+            if g == "all":
+                sel = sel.groupby(["boss", "seed"]).player_win.mean().reset_index()
+            a = sel[sel.boss == a_lab].player_win.to_numpy()
+            b = sel[sel.boss == b_lab].player_win.to_numpy()
+            if len(a) < 2 or len(b) < 2:
+                continue
+            d, lo, hi = welch_ci(a, b)
+            eff.append(dict(a=a_lab, b=b_lab, group=g, a_mean=a.mean(), a_std=a.std(ddof=1),
+                            b_mean=b.mean(), b_std=b.std(ddof=1), diff=d, ci_low=lo, ci_high=hi))
+            md.append(f"| {a_lab} − {b_lab} | {g} | {a.mean():.1f}±{a.std(ddof=1):.1f} | "
+                      f"{b.mean():.1f}±{b.std(ddof=1):.1f} | {d:+.1f} | [{lo:+.1f}, {hi:+.1f}] |")
+    write_csv(out / "exp2_effects.csv", eff)
+    (out / "exp2_effects.md").write_text(
+        "Player win rate (pp), group mean per training seed, then mean±std over seeds. "
+        "Negative A − B = boss A is stronger. Groups: old = the 7 Experiment 1 opponents; "
+        "switching / mixed = TRAIN switching/mixed bots; held-out = switching+mixed bots of "
+        "the 4 held-out pairs. v1 = Experiment 1 models (default pool).\n\n" + "\n".join(md) + "\n")
+
+    # ---- 3. adaptation speed after the switch ----------------------------------------
+    adaptation(turns, out)
+
+
+def _dist(counts: dict) -> dict:
+    tot = sum(counts.values())
+    return {k: v / tot for k, v in counts.items()} if tot else {}
+
+
+def _tv(p: dict, q: dict) -> float:
+    return 0.5 * sum(abs(p.get(k, 0.0) - q.get(k, 0.0)) for k in set(p) | set(q))
+
+
+def adaptation(turns, out):
+    """Total variation distance between the boss's action distribution k turns after the
+    opponent's switch (A -> B) and the distribution the same boss plays against B alone
+    (the B random-team bot), matched on absolute turn: for every switching battle alive at
+    turn t = switch + k, the reference adds the boss's turn-t distribution against B.
+    The same against A shows how much there is to move. Pooled over all switching
+    opponents of a set (TRAIN or HELD-OUT), per boss model."""
+    t = turns.copy()
+    t["turn"] = t["turn"].astype(int)
+    ref = {}   # (boss, seed, archetype) -> {turn: {action: share}}
+    for (b, s, o), g in t[t.opponent.isin(RANDOM_TEAM_SINGLES)].groupby(["boss", "seed", "opponent"]):
+        arch = o.removesuffix("_rastgele")
+        ref[(b, s, arch)] = {tt: _dist(dict(zip(gg.action, gg["count"]))) for tt, gg in g.groupby("turn")}
+    rows = []
+    sw = t[t.opponent.str.startswith("switch_") & (t.rel_turn != "")].copy()
+    sw["rel_turn"] = sw.rel_turn.astype(int)
+    for (b, s), g in sw.groupby(["boss", "seed"]):
+        for subset, names in (("train", EXP2_SWITCH), ("held-out", [o for o in EXP2_HELDOUT
+                                                                    if o.startswith("switch_")])):
+            gs = g[g.opponent.isin(names)]
+            for k in ADAPT_REL:
+                gk = gs[gs.rel_turn == k]
+                if gk.empty:
+                    continue
+                p = collections.Counter()
+                qa, qb = collections.Counter(), collections.Counter()
+                n_alive = 0
+                for (o, tt), gg in gk.groupby(["opponent", "turn"]):
+                    _, a_arch, b_arch = o.split("_")
+                    n = int(gg["count"].sum())       # battles alive at this (opponent, turn)
+                    n_alive += n
+                    p.update(dict(zip(gg.action, gg["count"])))
+                    for refd, q in ((ref.get((b, s, a_arch), {}), qa), (ref.get((b, s, b_arch), {}), qb)):
+                        for act, share in refd.get(tt, {}).items():
+                            q[act] += n * share
+                rows.append(dict(boss=b, seed=s, subset=subset, rel_turn=k, n=n_alive,
+                                 tv_to_B=_tv(_dist(p), _dist(qb)), tv_to_A=_tv(_dist(p), _dist(qa)),
+                                 tv_A_B=_tv(_dist(qa), _dist(qb))))
+    write_csv(out / "exp2_adaptation.csv", rows)
 
 
 if __name__ == "__main__":

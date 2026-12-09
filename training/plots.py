@@ -4,6 +4,11 @@
 
 results/learning_curves.png   boss win rate during training (mean over training opponents)
 results/pm_on_off.png         player win rate per opponent, RL-on vs RL-off (+ scripted bosses)
+
+Experiment 2 (when results/exp2_* exist):
+results/exp2_learning_curves.png   boss win rate during training, TRAIN vs HELD-OUT, off/on/oracle
+results/exp2_groups.png            player win rate per opponent group, off/on/oracle (+ v1, scripted)
+results/exp2_adaptation.png        TV distance to the "against B" distribution after the switch
 """
 from __future__ import annotations
 
@@ -91,7 +96,108 @@ def on_off_bars():
     plt.close(fig)
 
 
+# ---- Experiment 2 --------------------------------------------------------------------
+AQUA = "#14a37f"   # categorical slot 3
+EXP2_COLORS = {"off": ORANGE, "on": BLUE, "oracle": AQUA}
+EXP2_NAMES = {"off": "RL-off", "on": "RL-on (player model v0)", "oracle": "RL-oracle (true strategy)"}
+
+
+def exp2_learning_curves():
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4.0), dpi=150, sharey=True)
+    for ax, (title, groups) in zip(axes, (("TRAIN pool (all 28 opponents)", None),
+                                          ("HELD-OUT pairs (8 opponents)", ["held-out"]))):
+        for v in ("off", "on", "oracle"):
+            curves = []
+            for f in sorted((RES / "curves").glob(f"exp2_{v}_s*.csv")):
+                d = pd.read_csv(f)
+                d = d[d.group != "held-out"] if groups is None else d[d.group.isin(groups)]
+                c = d.groupby("step")["boss_win"].mean() * 100
+                curves.append(c)
+                ax.plot(c.index / 1e3, c.values, color=EXP2_COLORS[v], linewidth=1, alpha=0.3)
+            if curves:
+                m = pd.concat(curves, axis=1).mean(axis=1)
+                ax.plot(m.index / 1e3, m.values, color=EXP2_COLORS[v], linewidth=2,
+                        label=f"{EXP2_NAMES[v]}, mean of {len(curves)}")
+        ax.set_title(title, color=TEXT, fontsize=10, loc="left")
+        ax.set_xlabel("training steps (thousands)", color=TEXT2)
+        ax.set_ylim(0, 100)
+        _style(ax)
+    axes[0].set_ylabel("boss win rate, %", color=TEXT2)
+    axes[1].legend(frameon=False, fontsize=8.5, labelcolor=TEXT, loc="lower right")
+    fig.suptitle("Experiment 2 learning curves (thin lines: seeds; 50 battles per opponent per eval)",
+                 color=TEXT, fontsize=11, x=0.01, ha="left")
+    fig.tight_layout()
+    fig.savefig(RES / "exp2_learning_curves.png")
+    plt.close(fig)
+
+
+def exp2_groups():
+    gm = pd.read_csv(RES / "exp2_group_means.csv", dtype={"seed": str})
+    groups = ["old", "switching", "mixed", "held-out"]
+    rl = [("RL-off", ORANGE), ("RL-on", BLUE), ("RL-oracle", AQUA)]
+    x = np.arange(len(groups))
+    w = 0.26
+    fig, ax = plt.subplots(figsize=(8.5, 4.6), dpi=150)
+    for k, (b, col) in enumerate(rl):
+        g = gm[gm.boss == b].groupby("group").player_win
+        mean, std = g.mean().reindex(groups), g.std().reindex(groups)
+        pos = x + (k - 1) * (w + 0.02)
+        ax.bar(pos, mean, width=w, color=col, label=f"{b} (mean ± std, 3 seeds)")
+        ax.errorbar(pos, mean, yerr=std, fmt="none", ecolor=TEXT, elinewidth=1, capsize=3)
+        for px, v in zip(pos, mean):
+            ax.text(px, v + 1.5, f"{v:.1f}", ha="center", va="bottom", fontsize=7.5, color=TEXT2)
+    for b, marker in (("Greedy", "_"), ("Counter", "x"), ("v1-off", "^")):
+        s = gm[gm.boss == b].groupby("group").player_win.mean().reindex(groups)
+        if s.notna().any():
+            ax.scatter(x, s, marker=marker, s=120 if marker == "_" else 36, color=TEXT, linewidths=2,
+                       zorder=5, label={"v1-off": "Exp. 1 model, PM off (mean)"}.get(b, f"{b}Boss"))
+    ax.set_xticks(x, ["old 7", "switching (train)", "mixed (train)", "held-out pairs"])
+    ax.set_ylabel("player win rate, % (lower = stronger boss)", color=TEXT2)
+    ax.set_ylim(0, 100)
+    ax.set_title("Player model off / on / oracle per opponent group, 400 battles per opponent",
+                 color=TEXT, fontsize=11, loc="left")
+    _style(ax)
+    ax.legend(frameon=False, fontsize=8, labelcolor=TEXT, ncol=3, loc="upper center",
+              bbox_to_anchor=(0.5, -0.12))
+    fig.tight_layout()
+    fig.savefig(RES / "exp2_groups.png")
+    plt.close(fig)
+
+
+def exp2_adaptation():
+    a = pd.read_csv(RES / "exp2_adaptation.csv", dtype={"seed": str})
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4.6), dpi=150, sharey=True)
+    for ax, subset in zip(axes, ("train", "held-out")):
+        d = a[a.subset == subset]
+        for b, col in (("RL-off", ORANGE), ("RL-on", BLUE), ("RL-oracle", AQUA)):
+            g = d[d.boss == b].groupby("rel_turn")
+            for metric, ls in (("tv_to_B", "-"), ("tv_to_A", ":")):
+                m = g[metric].mean()
+                ax.plot(m.index, m.values, color=col, linestyle=ls, linewidth=1.8 if ls == "-" else 1.2,
+                        label=f"{b}, to B" if ls == "-" else f"{b}, to A")
+        ref = d[d.boss == "RL-off"].groupby("rel_turn").tv_A_B.mean()
+        ax.plot(ref.index, ref.values, color=TEXT2, linewidth=1, linestyle="--", label="A vs B reference (RL-off)")
+        ax.axvline(0, color=GRID, linewidth=1)
+        ax.set_title(f"Switching opponents, {subset} pairs", color=TEXT, fontsize=10, loc="left")
+        ax.set_xlabel("turns since the opponent switched (0 = first turn as B)", color=TEXT2)
+        _style(ax)
+    axes[0].set_ylabel("total variation distance of boss actions", color=TEXT2)
+    h, lab = axes[0].get_legend_handles_labels()
+    fig.legend(h, lab, frameon=False, fontsize=8, labelcolor=TEXT, loc="lower center", ncol=4)
+    fig.suptitle("Adaptation after a strategy switch (lower solid = closer to how the boss plays B)",
+                 color=TEXT, fontsize=11, x=0.01, ha="left")
+    fig.tight_layout(rect=(0, 0.1, 1, 1))
+    fig.savefig(RES / "exp2_adaptation.png")
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     learning_curves()
     if (RES / "eval_raw.csv").exists():
         on_off_bars()
+    if any((RES / "curves").glob("exp2_*_s*.csv")):
+        exp2_learning_curves()
+    if (RES / "exp2_group_means.csv").exists():
+        exp2_groups()
+    if (RES / "exp2_adaptation.csv").exists():
+        exp2_adaptation()
