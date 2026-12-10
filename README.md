@@ -26,7 +26,7 @@ The full design doc (mechanics, archetypes, AI plan) is kept separately. The dat
 
 ```bash
 pip install -r requirements.txt   # gymnasium + numpy (the engine alone needs nothing)
-python -m pytest            # 73 tests
+python -m pytest            # 80 tests
 python -m battle_engine.balance --n 400                            # archetype × boss matrix
 python -m battle_engine.cli --team kor dalga filiz --boss greedy   # play in the terminal
 python -m battle_engine.sim --n 1000 --player greedy --boss greedy # batch simulation
@@ -452,6 +452,147 @@ This repeats the decision rule's "oracle is not better than a wrong oracle" outc
 - **TV curves are not bias-corrected.** Only the relative ordering and the A-vs-B reference are meaningful.
 - `runs/` and `logs/` are not committed. The 10 models (~2.6 MB each) are in `models/exp3_<off|oracle>_s<seed>.zip`.
 
+## Experiment 4: stances (a game where knowing the opponent in advance pays)
+
+Experiment 3 concluded that knowing the opponent does not pay, because every counter the boss had was **reactive**. Each archetype's plan leaves a trace in the state (a boost, a status, a protect streak), and the matching counter could be played the moment that trace appeared. This experiment changes the game so that the counter has to be in place **before** the player acts. It then repeats the off/oracle ablation with the Experiment 3 opponents, unchanged.
+
+### The rule change: ruleset `durus`
+
+The new rules are a separate ruleset, `load_data("durus")` (`battle_engine/data/boss_durus.json`, `Battle(data=...)`). The base game and every Experiment 1–3 result stay valid: `load_data()` is unchanged, and the golden-file test still passes. Under `durus`, the boss's reactive counters (Arınma Dalgası, Temizleme, Delici Vuruş, İyileşme Engeli, Diken Tuzağı) are replaced by **four stances** (Duruş). Each stance:
+
+- costs 2 energy and the turn, and has priority 3, so it is up before the player acts that turn;
+- lasts 4 turns, and only one can be up at a time;
+- is telegraphed only as "destek" (support): the player cannot see which stance it is.
+
+| Stance | While it is up | Designed against |
+|---|---|---|
+| **Yansıtma** | a stat boost the hero gives itself goes to the boss instead | supurucu |
+| **Kırıcı** | the hero's protects fail, and its heals go to the boss | duvar |
+| **Gözcü** | a hero switching in voluntarily takes 35% of its max HP, and the boss's resisted hits land at ×1 | pivot |
+| **İrade** | the boss is immune to confusion, fear, stun, freeze and ATK/SPD drops (not poison, not DEF drops) | kontrol |
+
+A stance only acts on what the player does *while it is up*. A boost made before Yansıtma stays; Yansıtma only catches later ones. So reacting to evidence comes late, and getting it right needs the stance to be up from the start. The boss keeps Yankı Vuruşu, Tahmin Vuruşu and Ağır Çöküş. There is one more rule, **Tükeniş**: from turn 40 the player's protects and heals fail. Without it, İrade against a common-moveset Wall stalled every fight to the 100-turn cut-off. With it, there are no draws in any gate cell.
+
+Tuning in the probe runs (60 battles per cell, before the 400-battle gate):
+
+- **İrade** first blocked every status and stat drop. It then neutralised Wall's poison as well, so it beat both Wall and Control, and against Wall every fight became a draw. It was narrowed to mind effects.
+- **Kırıcı** gained the heal steal.
+- **Gözcü** went from 25% to 35% damage and gained the resist bypass. **It still loses to plain Heavy against Pivot**, because Pivot switches on only ~14% of turns and a stance costs a whole turn. It is the weak stance. Pivot's best answer stays "no stance, heavy hits".
+
+`tests/test_stances.py` covers the rules (7 tests).
+
+### Gate: does knowing in advance pay? Yes, +23 pp (≥ 5 required)
+
+400 battles per cell, ruleset `durus`, the Experiment 3 common-moveset bots, random teams (`python -m training.exp4_checks`, [`results/exp4_profit.md`](results/exp4_profit.md)). Every scripted boss is **Heavy** (Greedy + Ağır Çöküş whenever affordable) plus a stance habit:
+
+- **Always-X:** keeps stance X up all fight, against everybody.
+- **Reactive:** takes the stance that answers what the player has *done* in the last 8 turns. It is a hand-written behaviour model.
+- **Oracle:** takes the right stance for the true current archetype from turn 1. That is Yansıtma, Kırıcı or İrade, and no stance against Pivot.
+
+| Boss | supurucu | duvar | pivot | kontrol | switching | mixed | held-out |
+|---|---|---|---|---|---|---|---|
+| Greedy | 75.2 | 69.2 | 62.0 | 18.5 | 62.4 | 61.4 | 62.4 |
+| Heavy | 61.8 | 70.5 | **31.2** | 9.5 | 49.0 | 50.1 | 51.3 |
+| Always-Yansıtma | **0.2** | 99.2 | 62.0 | 21.5 | 49.6 | 43.4 | 47.7 |
+| Always-Kırıcı | 84.8 | **28.0** | 55.2 | 19.5 | 55.7 | 55.0 | 54.1 |
+| Always-Gözcü | 86.5 | 99.0 | 49.0 | 20.5 | 74.0 | 70.7 | 72.3 |
+| Always-İrade | 87.8 | 99.2 | 61.5 | **0.0** | 58.9 | 62.0 | 66.1 |
+| Reactive | 38.5 | 67.0 | 45.5 | 0.0 | 50.8 | 56.7 | 55.0 |
+| **Oracle** | 0.2 | 28.0 | 31.2 | 0.0 | **22.5** | **26.0** | **26.7** |
+
+Every archetype has a different best answer, and the wrong one costs 30–99 pp. The best boss that does not know the opponent (Always-Yansıtma) averages 46.7% over the 28 opponents. The oracle averages 23.6%, so **knowing in advance is worth 23.1 pp** (21.0 on held-out pairs), against ~10 pp under the base rules. The behaviour-reading Reactive boss does *worse* than the best blind boss (51.8%). Evidence comes too late, and it is ambiguous (Sweeper and Pivot both mostly attack). Gate 1 (do the bots play differently?) is unchanged by the boss rules ([`results/exp4_distinguish.md`](results/exp4_distinguish.md)).
+
+### Setup
+
+Everything is as in Experiment 3: **off vs oracle × 5 seeds × 1M steps** on TRAIN3, both with zeros for the player model, with the same hyperparameters, reward and opponents. Only the ruleset differs (22 actions instead of 23). The observation gains 5 inputs: the boss's own current stance and the turns it has left. The 50k-step check runs rose from ~1% to 57% (off) and 65% (oracle) boss wins without errors. One run (oracle s4) was cut off by a machine restart at ~600k steps and was retrained from scratch.
+
+```bash
+python -m training.exp4_checks
+python -m training.train --exp4 --variant oracle --seed 0      # -> models/exp4_oracle_s0.zip
+python -m training.evaluate --exp4 --n 400 --workers 2         # -> results/exp4_*.csv/.md
+python -m training.oracle_control --exp4 --n 400 --workers 2   # -> results/exp4_oracle_control.*
+python -m training.plots                                       # -> results/exp4_*.png
+```
+
+### Results
+
+![Experiment 4 learning curves](results/exp4_learning_curves.png)
+
+The ~66% plateau of Experiments 2 and 3 is gone. Every run passes 70% boss wins on the training pool by 200–400k steps and ends at 74–83%, and the seed spread is now 0.4–4 pp instead of 6–12.
+
+Player win rate per group, mean ± std over 5 seeds, **lower = stronger boss** (full table: [`results/exp4_eval_table.md`](results/exp4_eval_table.md)). Counter's counters are gone under these rules, so it is close to Greedy; StanceOracle is the scripted oracle from the gate.
+
+| Boss | old 7 | single | switching | mixed | held-out |
+|---|---|---|---|---|---|
+| Greedy | 55.3 | 59.4 | 67.4 | 66.1 | 66.4 |
+| Heavy | 24.7 | 46.0 | 53.7 | 52.3 | 54.4 |
+| StanceOracle (scripted) | 6.5 | 17.4 | 23.8 | 28.3 | 28.4 |
+| **RL-off** | 7.5±0.4 | 19.9±1.3 | 33.7±1.1 | 27.0±0.6 | 29.5±1.0 |
+| **RL-oracle** | 6.7±0.5 | 13.3±2.8 | 24.9±4.1 | 21.7±1.5 | 24.5±2.4 |
+
+![Off vs oracle per group](results/exp4_groups.png)
+
+**oracle − off**, in pp of player win rate (negative = oracle stronger), with a Welch 95% CI over 5 + 5 seeds ([`results/exp4_effects.md`](results/exp4_effects.md)):
+
+| Group | oracle − off |
+|---|---|
+| old 7 | **−0.8 [−1.5, −0.1]** |
+| single | **−6.6 [−10.0, −3.2]** |
+| switching | **−8.8 [−13.9, −3.8]** |
+| mixed | **−5.3 [−7.1, −3.4]** |
+| held-out | **−5.0 [−8.0, −2.1]** |
+| switching + mixed + held-out | **−6.4 [−9.6, −3.1]** |
+| all | **−5.3 [−8.0, −2.6]** |
+
+For the first time the oracle boss is clearly stronger, in every group, including the **held-out pairs it never trained on**. Single archetypes show where the gain comes from:
+
+| | supurucu | duvar | pivot | kontrol |
+|---|---|---|---|---|
+| RL-off | 3.5±1.9 | 28.6±5.0 | 36.1±2.7 | 11.4±1.7 |
+| RL-oracle | 0.4±0.3 | 19.2±5.3 | 28.9±1.6 | 4.8±6.3 |
+
+### Oracle control: is the oracle input used? Yes.
+
+These are the same 5 oracle models and the same battles, with the oracle input falsified ([`results/exp4_oracle_control.md`](results/exp4_oracle_control.md)):
+
+| Group | true | swapped (A↔B) | frozen_a | swapped − true (Welch) | frozen_a − true (Welch) | frozen_a − true (paired) |
+|---|---|---|---|---|---|---|
+| switching | 24.9 | 49.6 | 32.8 | **+24.7 [+17.3, +32.1]** | **+7.9 [+2.9, +13.0]** | +7.9 [+4.1, +11.8] |
+| mixed | 21.7 | 29.9 | 23.2 | **+8.2 [+5.9, +10.5]** | +1.5 [−0.7, +3.7] | +1.5 [+0.6, +2.3] |
+| held-out | 24.5 | 35.3 | 32.8 | **+10.8 [+6.2, +15.5]** | **+8.3 [+5.4, +11.3]** | +8.3 [+4.5, +12.1] |
+| all | 23.7 | 38.3 | 29.6 | **+14.6 [+9.9, +19.2]** | **+5.9 [+2.7, +9.1]** | +5.9 [+3.2, +8.6] |
+
+A wrong oracle now costs 6–25 pp, and a swapped one leaves the oracle boss far *worse* than RL-off (38.3 vs 30.1). The models really use the information: they commit to a stance on what the oracle says. Frozen at A barely hurts against mixed bots, which play A 70% of the time anyway. It hurts a lot against switching bots, where A is wrong after the switch.
+
+### What the bosses learned
+
+Boss action shares against the single archetypes ([`results/exp4_boss_archetype_tv.csv`](results/exp4_boss_archetype_tv.csv)):
+
+- **Both variants** learned Yansıtma against Sweeper (13–26% of turns) and Kırıcı against Wall (23–45%).
+- **RL-off** cannot tell who it faces before the evidence. So it also plays Yansıtma against Pivot and Control (10–20% of turns) as blind insurance, and only one of five off models uses İrade against Control at all.
+- **RL-oracle** drops Yansıtma against Pivot (4–8%), and three of five models play İrade against Control on ~31% of turns.
+
+The mean pairwise TV between action distributions is 0.26 for off and 0.36 for oracle. It was 0.25 vs 0.28 under the base rules. The pivot–kontrol pair shows the gap best: 0.06 for off, 0.29 for oracle.
+
+### Adaptation speed after a switch
+
+![Adaptation after the switch](results/exp4_adaptation.png)
+
+There is still no clean adaptation curve ([`results/exp4_adaptation.csv`](results/exp4_adaptation.csv)). After the switch, the distance to "against B" and to "against A" rise together for every boss, the scripted oracle included. The A-vs-B reference stays small (0.04–0.08), because a stance is a few turns out of many and most turns are the same attacks whatever the opponent. The total-variation-per-turn measure is too blunt for this. The oracle control above is the direct evidence of adaptation: a switching bot whose switch is hidden (frozen_a) costs the oracle boss 7.9 pp.
+
+### Reading
+
+- **The game change worked.** Once counters had to be committed in advance and were hidden from the player, knowing the opponent was worth 23 pp to a scripted boss and 5–9 pp to a trained one. The trained boss really uses that knowledge: falsifying it costs 6–25 pp. This is the outcome the decision rule calls **"oracle meaningfully better than a wrong oracle → stop and report"**. Player-model v1 is the natural next step, and it waits for approval.
+- **This is the upper bound.** Behaviour features have to recover the archetype from play, and the gates show that the hard pair is Sweeper vs Pivot (TV 0.24). A hand-written behaviour reader (Reactive) did *worse* than the best blind boss. The realistic target for v1 is the gap between RL-off (30.1% on non-stationary groups) and RL-oracle (23.7%).
+
+### Known limitations
+
+- **The `durus` ruleset is not balanced for play.** Against the RL bosses, players win only 7–8% of fights with the old 7 opponents and 13–34% with the rest, and Yansıtma makes Sweeper nearly hopeless (0–4%). This was built as a test of the player-model idea, not as the shipped game.
+- **Gözcü is weaker than no stance against Pivot**, so Pivot has no stance answer. The oracle's gain there comes from not wasting stances.
+- **The oracle is one turn late on switches and gives only the mixture for mixed bots**, as before. It is still an upper bound that no behaviour model will reach.
+- **Gate 1 (≥ 50% archetype-specific decisions) still fails for supurucu, pivot and kontrol.** The opponents are the Experiment 3 bots.
+- `runs/` and `logs/` are not committed. The 10 models (~2.6 MB each) are in `models/exp4_<off|oracle>_s<seed>.zip`.
+
 ## Roadmap
 
 1. ✅ Battle engine, data, tests, CLI, batch simulator
@@ -466,7 +607,7 @@ This repeats the decision rule's "oracle is not better than a wrong oracle" outc
 
 ```
 battle_engine/
-  data/        types, characters, moves, boss (JSON)
+  data/        types, characters, moves, boss (JSON); boss_durus.json = stance ruleset (Exp. 4)
   data.py      loads JSON into typed objects
   models.py    Combatant state + action types
   engine.py    Battle: turn resolution, damage, statuses, reactions, passives, shell change
@@ -483,7 +624,8 @@ training/
   evaluate.py  boss × opponent tables, on/off effect, action distributions (--exp2: Experiment 2)
   oracle_control.py  Experiment 2/3 control: oracle models with a falsified oracle input
   exp3_checks.py     Experiment 3 gates: distinguishability and training-free profitability
+  exp4_checks.py     Experiment 4 gate: value of knowing the opponent in advance (stance rules)
   plots.py     README figures
-models/        trained policies (pm_<on|off>_s<seed>.zip, exp2_<off|on|oracle>_s<seed>.zip, exp3_<off|oracle>_s<seed>.zip)
+models/        trained policies (pm_<on|off>_s<seed>.zip, exp2_<off|on|oracle>_s<seed>.zip, exp3_<off|oracle>_s<seed>.zip, exp4_<off|oracle>_s<seed>.zip)
 results/       CSV/Markdown tables, learning curves, figures
 ```
