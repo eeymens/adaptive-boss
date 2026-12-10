@@ -1,0 +1,13 @@
+moveset,a,b,tv
+none,supurucu,duvar,0.3390534653339316
+none,supurucu,pivot,0.20272485108662966
+none,supurucu,kontrol,0.17995326144043028
+none,duvar,pivot,0.3390145601313766
+none,duvar,kontrol,0.3098624940730204
+none,pivot,kontrol,0.2577556552642809
+common,supurucu,duvar,0.962873399715505
+common,supurucu,pivot,0.2374621843074356
+common,supurucu,kontrol,0.48741815065178123
+common,duvar,pivot,0.962873399715505
+common,duvar,kontrol,0.9528574652743486
+common,pivot,kontrol,0.478363217594101
