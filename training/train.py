@@ -7,6 +7,10 @@ Experiment 2 (non-stationary opponents): --variant off|on|oracle trains on the T
 
     python -m training.train --variant oracle --seed 0      # -> models/exp2_oracle_s0.zip
 
+Experiment 3 (common-moveset opponents): --exp3 --variant off|oracle trains on TRAIN3:
+
+    python -m training.train --exp3 --variant oracle --seed 0   # -> models/exp3_oracle_s0.zip
+
 Writes:
     models/<out>.zip            final policy
     runs/<out>/                 TensorBoard logs
@@ -144,7 +148,11 @@ def main():
     ap.add_argument("--variant", choices=("off", "on", "oracle"), default=None,
                     help="Experiment 2: off / on (player model) / oracle (player model + true "
                          "opponent strategy). Implies --pool train; overrides --player-model.")
-    ap.add_argument("--pool", choices=("default", "train"), default=None)
+    ap.add_argument("--exp3", action="store_true",
+                    help="Experiment 3: --variant off|oracle on the TRAIN3 pool (common-moveset "
+                         "bots). Both variants get zeros for the player model, so oracle - off "
+                         "isolates the oracle input. -> models/exp3_<variant>_s<seed>.zip")
+    ap.add_argument("--pool", choices=("default", "train", "train3"), default=None)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--steps", type=int, default=1_000_000)
     ap.add_argument("--out", default=None, help="run name (default pm_<on|off>_s<seed>)")
@@ -154,7 +162,13 @@ def main():
     args = ap.parse_args()
 
     use_oracle = args.variant == "oracle"
-    if args.variant:
+    if args.exp3:
+        if args.variant not in ("off", "oracle"):
+            ap.error("--exp3 needs --variant off or oracle")
+        use_pm = False
+        pool = args.pool or "train3"
+        name = args.out or f"exp3_{args.variant}_s{args.seed}"
+    elif args.variant:
         use_pm = args.variant in ("on", "oracle")
         pool = args.pool or "train"
         name = args.out or f"exp2_{args.variant}_s{args.seed}"
@@ -167,6 +181,10 @@ def main():
         eval_pool = eval_pool + opponent_pool("heldout")
         from training.evaluate import group_of
         groups = {o.name: group_of(o.name) for o in eval_pool}
+    if pool == "train3":
+        eval_pool = eval_pool + opponent_pool("heldout3")
+        from training.evaluate import group_of3
+        groups = {o.name: group_of3(o.name) for o in eval_pool}
     for d in ("models", "runs", "results/curves"):
         (ROOT / d).mkdir(parents=True, exist_ok=True)
 
