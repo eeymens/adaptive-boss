@@ -88,8 +88,8 @@ def tv(p: collections.Counter, q: collections.Counter) -> float:
     return 0.5 * sum(abs(p[k] / sp - q[k] / sq) for k in set(p) | set(q))
 
 
-def distinguish(n: int):
-    data = load_data()
+def distinguish(n: int, ruleset: str = "base"):
+    data = load_data(ruleset)
     rows, md = [], []
     dists = {}
     for moveset in ("none", "common"):
@@ -116,8 +116,9 @@ def distinguish(n: int):
 
     import pandas as pd
     from training.evaluate import write_csv
-    write_csv(ROOT / "results" / "exp3_distinguish.csv", rows)
-    write_csv(ROOT / "results" / "exp3_distinguish_tv.csv", tv_rows)
+    tag = "exp3" if ruleset == "base" else "exp4"
+    write_csv(ROOT / "results" / f"{tag}_distinguish.csv", rows)
+    write_csv(ROOT / "results" / f"{tag}_distinguish_tv.csv", tv_rows)
     r, t = pd.DataFrame(rows), pd.DataFrame(tv_rows)
     md += ["| Archetype | specific-decision rate, own moves (Exp. 2) | with common moveset | "
            "player win vs Greedy (own → common) | most common actions (common moveset) |",
@@ -138,7 +139,9 @@ def distinguish(n: int):
             "share of the bot's (non-forced) decisions made by its archetype logic rather than "
             "the shared best-attack fallback. Action labels: switch, each utility move by id, "
             "damaging moves by category (attack_hafif, attack_agir, ...).\n\n" + "\n".join(md) + "\n")
-    (ROOT / "results" / "exp3_distinguish.md").write_text(text)
+    if ruleset != "base":
+        text = f"Ruleset '{ruleset}'. " + text
+    (ROOT / "results" / f"{tag}_distinguish.md").write_text(text)
     print(text)
 
 
@@ -268,9 +271,10 @@ def main():
     ap.add_argument("check", choices=("distinguish", "profit"))
     ap.add_argument("--n", type=int, default=None)
     ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--ruleset", default="base", help="distinguish only: 'base' or 'durus'")
     args = ap.parse_args()
     if args.check == "distinguish":
-        distinguish(args.n or 300)
+        distinguish(args.n or 300, args.ruleset)
     else:
         profit(args.n or 400, args.workers)
 

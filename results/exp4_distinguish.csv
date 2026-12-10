@@ -1,0 +1,9 @@
+moveset,archetype,n,decisions,specific_rate,player_win,top_actions
+none,supurucu,300,3145,0.058505564387917326,0.53,attack_hafif:0.37 attack_agir:0.36 attack_normal:0.18 attack_hizli:0.03 ejder_dansi:0.02
+none,duvar,300,4084,0.3200293829578844,0.5733333333333334,attack_agir:0.29 attack_hafif:0.26 attack_normal:0.10 arinma_yagmuru:0.07 diken_kalkani:0.06
+none,pivot,300,3017,0.150149154789526,0.6333333333333333,attack_agir:0.41 attack_hafif:0.28 switch:0.15 attack_normal:0.12 recharge:0.03
+none,kontrol,300,3690,0.2102981029810298,0.44666666666666666,attack_hafif:0.36 attack_agir:0.29 attack_normal:0.13 sifa_isigi:0.05 attack_hizli:0.04
+common,supurucu,300,2738,0.23009495982468955,0.7666666666666667,attack_agir:0.34 attack_hafif:0.28 guc_topla:0.23 attack_normal:0.11 attack_hizli:0.03
+common,duvar,300,6637,0.9629350610215459,0.6866666666666666,kalkan:0.37 sifa_isigi:0.24 toksin:0.19 paslandir:0.17 attack_agir:0.02
+common,pivot,300,3017,0.150149154789526,0.6333333333333333,attack_agir:0.41 attack_hafif:0.28 switch:0.15 attack_normal:0.12 recharge:0.03
+common,kontrol,300,4392,0.48929872495446264,0.19333333333333333,kafa_karistir:0.35 attack_hafif:0.26 attack_normal:0.13 attack_agir:0.12 korkut:0.10
