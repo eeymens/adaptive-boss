@@ -26,7 +26,7 @@ The full design doc (mechanics, archetypes, AI plan) is kept separately. The dat
 
 ```bash
 pip install -r requirements.txt   # gymnasium + numpy (the engine alone needs nothing)
-python -m pytest            # 68 tests
+python -m pytest            # 73 tests
 python -m battle_engine.balance --n 400                            # archetype × boss matrix
 python -m battle_engine.cli --team kor dalga filiz --boss greedy   # play in the terminal
 python -m battle_engine.sim --n 1000 --player greedy --boss greedy # batch simulation
@@ -286,6 +286,172 @@ The group mean is worse than the Experiment 1 models (RL-off 20.9 vs v1-off 13.1
 - **Sweeper regression** (above): the own-team Sweeper needs more weight in the training pool if this pool is kept.
 - `runs/` and `logs/` are not committed. The 9 new models (~2.6 MB each) are in `models/exp2_<off|on|oracle>_s<seed>.zip`.
 
+## Experiment 3: distinguishable opponents
+
+Experiment 2 found that the oracle boss did not use the oracle. The likely reason was in the opponents: with random teams, the archetype bots played their plan on only 6–34% of turns, and the boss played essentially the same move mix against all of them. This experiment first builds opponents that really play differently, then checks **without training** that a counter-strategy pays against them, and only then repeats the off/oracle ablation. Game data, rules, balance values, the reward and the PPO hyperparameters were not changed.
+
+### Common moveset
+
+Every Experiment 3 bot gives each of its heroes the same utility block, passed to the engine only through `Battle(movesets=...)` (`bots.COMMON_UTILITY`, `bots.with_common_moveset`):
+
+| Move | What it is | Used by |
+|---|---|---|
+| Kalkan | typeless protect | duvar |
+| Güç Topla | ATK +2 | supurucu |
+| Şifa Işığı | heal 40% | duvar (and Şafak in kontrol) |
+| Toksin | poison, 100% | duvar |
+| Paslandır | foe DEF −1 | duvar |
+| Kafa Karıştır | confusion, 100% | kontrol |
+| Korkut | fear, 100% | kontrol |
+
+Pivot needs no move: its plan is the Switch action, which every team has. The block is exactly what the existing archetype logic (`decide()`) looks for, taking the first option from each of its lists, so **the bot logic is unchanged**. Each hero also keeps its **own damaging moves** (its non-damaging signature moves are dropped). That part depends only on the hero, which the observation already shows as a one-hot, so it reveals nothing about the strategy. It keeps damage and type matchups as they are in the game; a single attack set for everyone would have replaced the type chart with one fixed attack type. `tests/test_common_moveset.py` checks two things. First, with the same team and seed, the first observation is **byte-identical** across supurucu, duvar, pivot, kontrol, a switching bot and a mixed bot. Second, the old bots and the Experiment 1/2 pools are unchanged. The Experiment 1 golden-file test still passes.
+
+### Gate 1: do the archetypes play differently? Only partly (target missed)
+
+Each archetype played 300 random-team battles against GreedyBoss (`python -m training.exp3_checks distinguish`, [`results/exp3_distinguish.md`](results/exp3_distinguish.md)). The **specific-decision rate** is the share of the bot's own (non-forced) decisions made by its archetype logic rather than the shared "best attack" fallback:
+
+| Archetype | own moves (Exp. 2) | common moveset |
+|---|---|---|
+| duvar | 33% | **96%** |
+| kontrol | 21% | **49%** |
+| supurucu | 6% | **23%** |
+| pivot | 14% | **14%** |
+
+Pairwise TV between the player-action distributions rose from 0.18–0.34 to 0.48–0.96. The one exception is **supurucu–pivot at 0.24**. The target was ≥ 50% for every archetype, so the gate failed and I stopped. For Sweeper and Pivot the limit is the logic, not the moves: Sweeper stops setting up at +2 ATK, and Pivot only switches when a super-effective hit is announced. An unsaved prototype with more eager logic (set up to +3; switch on any attack into a resisting hero) only reached 41% and 27%. **The owner decided to continue anyway**, because gate 2 showed that knowing the opponent pays, and because the oracle gives the archetype directly, so for the off/oracle question it does not matter how hard the archetype is to read.
+
+### Gate 2: does knowing the archetype pay without training? Yes, about 10–16 pp
+
+400 battles per cell, common moveset, random teams; battle *i* uses the same seed and team in every cell (`python -m training.exp3_checks profit`, [`results/exp3_profit.md`](results/exp3_profit.md)). Besides Greedy and Counter, the fixed boss variants are GreedyBoss plus one fixed habit that it applies against everybody:
+
+- **AntiSetup:** Arınma Dalgası as soon as the hero has a boost.
+- **AntiProtect:** Delici Vuruş whenever the hero has no protect streak.
+- **AntiHeal:** keeps İyileşme Engeli up.
+- **AntiStatus:** Temizleme as soon as the boss has a status or a stat drop.
+- **AntiSwitch:** Diken Tuzağı, then Tahmin Vuruşu.
+- **Heavy:** Ağır Çöküş whenever it is affordable.
+
+Player win rate, %, lower = stronger boss:
+
+| Boss | supurucu | duvar | pivot | kontrol |
+|---|---|---|---|---|
+| Greedy | 74.5 | 71.8 | 61.3 | 19.8 |
+| Counter | **33.5** | 15.2 | 69.8 | **6.8** |
+| AntiSetup | 40.5 | 74.8 | 64.2 | 17.8 |
+| AntiStatus | 73.5 | **10.8** | 62.3 | 10.5 |
+| Heavy | 60.8 | 71.2 | **31.8** | 9.2 |
+| (AntiProtect / AntiHeal / AntiSwitch) | 90–100 | 90–100 | 69–90 | 31–70 |
+
+The best boss changes with the archetype, and the wrong counter is expensive. Counter is 38 pp worse than Heavy against Pivot, and AntiStatus is 40 pp worse than Counter against Sweeper. The best single boss for everyone is Counter (31.3% mean). Picking the best boss per archetype gives 20.7%, so knowing the archetype is worth **10.6 pp**, or **16.1 pp** if only the fixed, non-adaptive variants count (39.2 → 23.1). One caveat: nearly all of that value comes from telling **Sweeper from Pivot**, which is the pair gate 1 found hardest to tell apart. Against Duvar and Kontrol the top bosses are within 5 pp of each other.
+
+### Pools
+
+Experiment 3 uses the same split as Experiment 2, with the same HELD-OUT pairs, but every new bot uses the common moveset (`envs.boss_env.train3_opponents`, `heldout3_opponents`):
+
+| Pool | Opponents | Weight |
+|---|---|---|
+| **TRAIN3** | the 12 Experiment 1 opponents, unchanged except the own-team Sweeper | 7.5 + **2.33** |
+| | 4 single archetypes, common moveset (`<archetype>_ortak`) | 0.5 each |
+| | 8 switching + 8 mixed (p = 0.7) bots of the 8 training pairs, common moveset (`switch3_A_B`, `mix3_A_B`) | 0.5 each |
+| **HELD-OUT3** | 4 switching + 4 mixed bots of duvar→supurucu, supurucu→pivot, pivot→kontrol, kontrol→duvar | – |
+
+The own-team Sweeper gets weight 17.5 / 7.5 ≈ 2.33, which is exactly **1/8.5 of the total**, as in Experiment 1. Experiment 2 had cut it to 1/16.5.
+
+### Setup
+
+MaskablePPO with exactly the Experiment 1/2 settings, **2 variants × 5 seeds × 1M steps** on TRAIN3:
+
+- **off:** zeros for the player model.
+- **oracle:** zeros for the player model, plus the 7-dim true-strategy oracle.
+
+Unlike Experiment 2, the oracle variant does *not* also get player-model v0, so oracle − off isolates the oracle input. Each run took ~21 min on 2 cores, including an evaluation every 100k steps against all 39 opponents. A 50k-step check run per variant came first: both rose from ~1% to ~53% boss wins without errors.
+
+```bash
+python -m training.exp3_checks distinguish && python -m training.exp3_checks profit
+python -m training.train --exp3 --variant oracle --seed 0      # -> models/exp3_oracle_s0.zip
+python -m training.evaluate --exp3 --n 400 --workers 2         # -> results/exp3_*.csv/.md
+python -m training.oracle_control --exp3 --n 400 --workers 2   # -> results/exp3_oracle_control.*
+python -m training.plots                                       # -> results/exp3_*.png
+```
+
+### Results
+
+![Experiment 3 learning curves](results/exp3_learning_curves.png)
+
+Player win rate per group: the per-seed group mean, then mean ± std over the 5 seeds. **Lower = stronger boss.** The full boss × 35-opponent table, with win rate and mean turns per cell, is in [`results/exp3_eval_table.md`](results/exp3_eval_table.md).
+
+| Boss | old 7 | single (common moveset) | switching (train) | mixed (train) | held-out | all |
+|---|---|---|---|---|---|---|
+| Greedy | 55.8 | 60.2 | 68.3 | 66.0 | 66.8 | 63.4 |
+| Counter | 50.6 | 33.8 | 40.2 | 41.8 | 40.1 | 41.3 |
+| **RL-off** | 13.3±7.0 | 20.4±4.6 | 23.5±5.5 | 28.7±6.3 | 26.9±7.3 | 22.6±6.1 |
+| **RL-oracle** | 14.2±6.1 | 23.9±9.6 | 28.1±12.0 | 32.3±9.2 | 31.7±11.3 | 26.0±8.9 |
+
+![Off vs oracle per group](results/exp3_groups.png)
+
+**oracle − off**, in pp of player win rate (negative = oracle stronger), with a Welch 95% CI over 5 + 5 seeds ([`results/exp3_effects.md`](results/exp3_effects.md)):
+
+| Group | oracle − off |
+|---|---|
+| old 7 | +0.9 [−8.8, +10.5] |
+| single | +3.5 [−8.3, +15.3] |
+| switching | +4.6 [−10.0, +19.3] |
+| mixed | +3.6 [−8.2, +15.3] |
+| held-out | +4.7 [−9.5, +19.0] |
+| switching + mixed + held-out | +4.3 [−9.1, +17.7] |
+| all | +3.5 [−7.9, +14.9] |
+
+**The oracle does not help.** Every CI includes 0, and the point estimates lean towards *off*. The spread comes from the ~66% plateau again. 3 of 5 off runs climbed off it (s0, s2, s4), against 2 of 5 oracle runs (s0, s4). Against the 24 non-stationary opponents, the stuck runs lose 33–46% of fights and the others 19–23%. Within each group (escaped or stuck), off and oracle are about equal.
+
+### Oracle control: is the oracle input used? No.
+
+These are the same 5 oracle models and the same 400 battles per opponent, but with the oracle input falsified (swapped: A↔B; frozen_a: always A; [`results/exp3_oracle_control.md`](results/exp3_oracle_control.md)):
+
+| Group | true | swapped | frozen_a | swapped − true (Welch) | frozen_a − true (Welch) | swapped − true (paired) | frozen_a − true (paired) |
+|---|---|---|---|---|---|---|---|
+| switching | 28.1 | 28.5 | 28.9 | +0.4 [−16.9, +17.6] | +0.8 [−16.5, +18.0] | +0.4 [−1.4, +2.2] | +0.8 [−0.4, +1.9] |
+| mixed | 32.3 | 32.3 | 32.5 | +0.0 [−13.4, +13.4] | +0.2 [−13.2, +13.6] | +0.0 [−0.4, +0.5] | +0.2 [+0.1, +0.3] |
+| held-out | 31.7 | 31.9 | 31.9 | +0.2 [−16.1, +16.6] | +0.2 [−16.3, +16.7] | +0.2 [−0.5, +0.9] | +0.2 [−0.1, +0.4] |
+| all | 30.7 | 30.9 | 31.1 | +0.2 [−15.4, +15.8] | +0.4 [−15.3, +16.0] | +0.2 [−0.7, +1.1] | +0.4 [−0.1, +0.8] |
+
+Feeding the wrong strategy changes the win rate by at most 0.8 pp. The paired CI (same model, same battles) is the sharper test. One of its cells excludes 0: mixed, frozen_a, at +0.2 pp [+0.1, +0.3]. That is statistically detectable but practically nothing. Under the decision rule, the oracle is **not meaningfully better than a wrong oracle**.
+
+### The boss does adapt to the opponent, but from the state, not from knowing who it is
+
+Unlike in Experiment 2, the trained bosses now play clearly differently against each archetype. The pairwise TV between their action distributions against the four `_ortak` bots is 0.15–0.46, against 0.03–0.15 for Greedy ([`results/exp3_boss_archetype_tv.csv`](results/exp3_boss_archetype_tv.csv)). In 6 of the 10 models, about 26–30% of turns against Sweeper are Arınma Dalgası, against ≤ 2% against Pivot. Against Wall they use Temizleme and Delici Vuruş. The four models still stuck on the plateau play mostly Yankı Vuruşu plus Ağır Çöküş against everyone. **RL-off does this just as much as RL-oracle** (mean TV 0.25 vs 0.28). It never sees who it faces, so it reads the counter off the battle state: the hero's ATK boost, its own status and stat drops, the protect streak.
+
+### Adaptation speed after a switch
+
+![Adaptation after the switch](results/exp3_adaptation.png)
+
+This uses the same method as Experiment 2 ([`results/exp3_adaptation.csv`](results/exp3_adaptation.csv)). The dashed A-vs-B reference is now non-zero: 0.02–0.05 in the first turns after the switch, rising to 0.1–0.18 by turn 10, so there *is* something to adapt to. But for both variants the solid "to B" curve and the dotted "to A" curve stay close together. After the switch they both rise above the reference, mostly from finite-sample noise as fewer battles are still running. The boss does not visibly move from playing like "against A" to playing like "against B", and off and oracle are indistinguishable.
+
+### Regression on the old 7 opponents
+
+These are the same 400 battles as in Experiments 1 and 2 ([`results/exp3_regression.md`](results/exp3_regression.md)):
+
+- **Means are back at the Experiment 1 level:** exp3-off 13.3 ± 7.0 and exp3-oracle 14.2 ± 6.1, against v1-off 13.1 and exp2-off 20.9.
+- **Wall improved:** 0.4% for exp3-off, against 15.7% for v1-off.
+- **Sweeper is still bimodal:** 2 of 5 models in each variant lose ≥ 70% to the own-team Sweeper (45 ± 49%). That compares with 7 of 9 in Experiment 2 and 1 of 6 in Experiment 1. Restoring its training weight to 1/8.5 helped but did not fix it.
+
+### Why the player-model idea does not pay off in this game
+
+Three experiments with different opponents gave the same answer: neither the v0 features nor a perfect oracle make the boss measurably stronger. The reasons, in order of weight:
+
+1. **What the counter needs is already in the state.** Every archetype's plan leaves a visible trace in the same turn: a +2 ATK stage, a status or stat drop on the boss, a protect streak, a hero that keeps changing. The boss's best reply is reactive (wipe the boost, cleanse the status, pierce the protect), and the observation already contains its trigger. Knowing the strategy would only pay for acting *before* the evidence appears. In this game that window is one turn, and the gates show it is worth little: duvar and kontrol differ by < 5 pp between top counters, so the useful decision is mostly sweeper vs pivot.
+2. **The opponent that would reward reading is the one that cannot be read.** The value in gate 2 comes almost entirely from Sweeper vs Pivot (Counter vs Heavy, ~38 pp apart on Pivot). Those two archetypes look alike (TV 0.24) because both mostly attack. The oracle removes that problem, and it still does not help: a policy that reads the state already plays close to the right counter against Pivot (RL 27% vs Heavy 32%).
+3. **Optimisation variance swamps any small effect.** Whether a run escapes the ~66% plateau moves group win rates by 15–20 pp, which is far more than any oracle effect. With 5 seeds, the oracle − off CIs are ±11–15 pp wide, so only a large effect would show, and none does.
+
+This repeats the decision rule's "oracle is not better than a wrong oracle" outcome a second time, now with opponents built for it, both gates checked and 5 seeds. **Player-model v1 (n-grams, archetype scores) is therefore not worth building for this boss as it stands.** It could only pay off if the game rewarded pre-emptive play: a counter that has to be set up turns in advance, or archetypes whose plan does not show up in the state.
+
+### Known limitations
+
+- **Gate 1 was missed** (supurucu 23%, pivot 14%, kontrol 49%) and waived on purpose. A v1 player model would struggle to tell Sweeper from Pivot. The oracle conclusion does not depend on this.
+- **Long Wall fights hit the 100-turn cut-off.** With a protect, a 40% heal and poison, the common-moveset Wall stalls. Against `duvar_ortak`, 43–98% of the battles of 9 of the 10 RL models are draws, and so are 50% of Counter's. The tenth model (oracle s1) instead loses 88%. A draw counts as "not a player win", so these cells and the Wall-containing switching/mixed cells flatter the boss. Training gave the boss −0.5 for a cut-off, so these are failures to finish, not a strategy.
+- **Plateau variance:** the result is "no detectable effect at ±11–15 pp", not "no effect". The paired oracle control is much sharper (±0.5–2 pp) and finds nothing beyond 0.8 pp.
+- **The oracle is one turn late on switches and gives only the mixture for mixed bots**, as in Experiment 2.
+- **TV curves are not bias-corrected.** Only the relative ordering and the A-vs-B reference are meaningful.
+- `runs/` and `logs/` are not committed. The 10 models (~2.6 MB each) are in `models/exp3_<off|oracle>_s<seed>.zip`.
+
 ## Roadmap
 
 1. ✅ Battle engine, data, tests, CLI, batch simulator
@@ -305,7 +471,7 @@ battle_engine/
   models.py    Combatant state + action types
   engine.py    Battle: turn resolution, damage, statuses, reactions, passives, shell change
   policies.py  random / greedy / counter (scripted adaptive) / TrainedBoss (MaskablePPO model)
-  bots.py      5 archetype player bots + SwitchingBot / MixedBot (Experiment 2)
+  bots.py      5 archetype player bots + SwitchingBot / MixedBot (Exp. 2) + common moveset (Exp. 3)
   balance.py   archetype × boss win-rate matrix
   player_model.py  in-fight player features (v0)
   envs/        Gymnasium env (AdaptiveBoss-v0)
@@ -315,8 +481,9 @@ tests/
 training/
   train.py     MaskablePPO training + periodic evaluation
   evaluate.py  boss × opponent tables, on/off effect, action distributions (--exp2: Experiment 2)
-  oracle_control.py  Experiment 2 control: oracle models with a falsified oracle input
+  oracle_control.py  Experiment 2/3 control: oracle models with a falsified oracle input
+  exp3_checks.py     Experiment 3 gates: distinguishability and training-free profitability
   plots.py     README figures
-models/        trained policies (pm_<on|off>_s<seed>.zip, exp2_<off|on|oracle>_s<seed>.zip)
+models/        trained policies (pm_<on|off>_s<seed>.zip, exp2_<off|on|oracle>_s<seed>.zip, exp3_<off|oracle>_s<seed>.zip)
 results/       CSV/Markdown tables, learning curves, figures
 ```
