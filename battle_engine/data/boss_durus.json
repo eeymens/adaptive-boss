@@ -1,0 +1,40 @@
+{
+  "id": "yanki",
+  "name": "Yankı",
+  "type": "psisik",
+  "hp": 500,
+  "atk": 55,
+  "def": 75,
+  "spd": 80,
+  "max_energy": 12,
+  "moves": [
+    "yanki_vurusu",
+    "tahmin_vurusu",
+    "agir_cokus",
+    "yansitma_durusu",
+    "kirici_durus",
+    "gozcu_durusu",
+    "irade_durusu"
+  ],
+  "shell": {
+    "energy": 3,
+    "cooldown": 3,
+    "min_phase": 2
+  },
+  "phases": [
+    {
+      "phase": 1,
+      "above": 0.6
+    },
+    {
+      "phase": 2,
+      "above": 0.25
+    },
+    {
+      "phase": 3,
+      "above": 0.0
+    }
+  ],
+  "_comment": "Ruleset 'durus' (Experiment 4): the boss's reactive counters (Arınma Dalgası, Temizleme, Delici Vuruş, İyileşme Engeli, Diken Tuzağı) are replaced by four 4-turn stances that only pay off if they are up before the player acts. Everything else as boss.json. From sudden_death_turn on, the player's protects and heals fail (as under Kırıcı), so stalls end instead of hitting the 100-turn cut-off.",
+  "sudden_death_turn": 40
+}

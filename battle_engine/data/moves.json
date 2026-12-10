@@ -1,5 +1,5 @@
 {
-  "_comment": "category: hafif | normal | hizli | agir | destek | kontrol | koruma. Missing power/energy/priority fall back to category defaults in data.py. type 'boss' = the boss's current type.",
+  "_comment": "category: hafif | normal | hizli | agir | destek | kontrol | koruma. Missing power/energy/priority fall back to category defaults in data.py. type 'boss' = the boss's current type. Stance moves (Duruş) are used only by boss_durus.json (ruleset 'durus').",
   "moves": [
     {"id": "kivilcim",          "name": "Kıvılcım",           "type": "ates",     "category": "hafif"},
     {"id": "alev_dalgasi",      "name": "Alev Dalgası",       "type": "ates",     "category": "normal",  "effects": [{"kind": "status", "status": "yanik", "chance": 0.3}]},
@@ -86,6 +86,11 @@
     {"id": "arinma_dalgasi",    "name": "Arınma Dalgası",     "type": "none",     "category": "kontrol", "energy": 2, "priority": 1, "intent": "kontrol", "effects": [{"kind": "clear_foe_boosts"}]},
     {"id": "iyilesme_engeli",   "name": "İyileşme Engeli",    "type": "none",     "category": "kontrol", "energy": 2, "intent": "kontrol", "effects": [{"kind": "heal_block", "turns": 3}]},
     {"id": "temizleme",         "name": "Temizleme",          "type": "none",     "category": "destek",  "energy": 3, "intent": "destek", "effects": [{"kind": "cleanse"}, {"kind": "clear_own_drops"}]},
-    {"id": "diken_tuzagi",      "name": "Diken Tuzağı",       "type": "none",     "category": "kontrol", "energy": 3, "intent": "kontrol", "effects": [{"kind": "spikes", "turns": 4}]}
+    {"id": "diken_tuzagi",      "name": "Diken Tuzağı",       "type": "none",     "category": "kontrol", "energy": 3, "intent": "kontrol", "effects": [{"kind": "spikes", "turns": 4}]},
+
+    {"id": "yansitma_durusu",   "name": "Yansıtma Duruşu",    "type": "none",     "category": "destek",  "energy": 2, "priority": 3, "intent": "destek", "effects": [{"kind": "stance", "stance": "yansitma", "turns": 4}]},
+    {"id": "kirici_durus",      "name": "Kırıcı Duruş",       "type": "none",     "category": "destek",  "energy": 2, "priority": 3, "intent": "destek", "effects": [{"kind": "stance", "stance": "kirici", "turns": 4}]},
+    {"id": "gozcu_durusu",      "name": "Gözcü Duruşu",       "type": "none",     "category": "destek",  "energy": 2, "priority": 3, "intent": "destek", "effects": [{"kind": "stance", "stance": "gozcu", "turns": 4}]},
+    {"id": "irade_durusu",      "name": "İrade Duruşu",       "type": "none",     "category": "destek",  "energy": 2, "priority": 3, "intent": "destek", "effects": [{"kind": "stance", "stance": "irade", "turns": 4}]}
   ]
 }

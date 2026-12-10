@@ -91,6 +91,7 @@ class BossSpec:
     shell_cooldown: int
     shell_min_phase: int
     phases: tuple  # ((phase, above_ratio), ...) sorted high -> low
+    sudden_death_turn: int | None = None   # ruleset 'durus': player protects/heals fail from here
 
 
 @dataclass(frozen=True)
@@ -101,6 +102,13 @@ class GameData:
     species: dict
     moves: dict
     boss: BossSpec
+    ruleset: str = "base"
+
+    @property
+    def stances(self) -> tuple:
+        """Stances the boss can take in this ruleset, in move order (empty in 'base')."""
+        return tuple(e["stance"] for m in self.boss.moves for e in self.moves[m].effects
+                     if e["kind"] == "stance")
 
     @property
     def types(self) -> list[str]:
@@ -140,12 +148,17 @@ def _build_move(raw: dict) -> Move:
     )
 
 
-@lru_cache(maxsize=1)
-def load_data() -> GameData:
+RULESETS = {"base": "boss.json", "durus": "boss_durus.json"}
+
+
+@lru_cache(maxsize=None)
+def load_data(ruleset: str = "base") -> GameData:
+    """'base' is the game as balanced in v1 (Experiments 1-3). 'durus' (Experiment 4) swaps
+    the boss's reactive counters for four stances; heroes, moves and types are shared."""
     types = _load_json("types.json")
     chars = _load_json("characters.json")
     moves_raw = _load_json("moves.json")["moves"]
-    boss_raw = _load_json("boss.json")
+    boss_raw = _load_json(RULESETS[ruleset])
 
     moves = {m["id"]: _build_move(m) for m in moves_raw}
     species = {
@@ -165,8 +178,9 @@ def load_data() -> GameData:
         shell_min_phase=boss_raw["shell"]["min_phase"],
         phases=tuple(sorted(((p["phase"], p["above"]) for p in boss_raw["phases"]),
                             key=lambda x: -x[1])),
+        sudden_death_turn=boss_raw.get("sudden_death_turn"),
     )
     return GameData(
         type_names=types["names"], chart=types["chart"], passives=chars["passives"],
-        species=species, moves=moves, boss=boss,
+        species=species, moves=moves, boss=boss, ruleset=ruleset,
     )

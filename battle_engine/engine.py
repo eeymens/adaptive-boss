@@ -31,6 +31,16 @@ BOSS_RESIST_CAP = 0.6
 SWITCH_PRIORITY = 10
 BOSS_DOT_MULT = 0.5  # burn/poison/thorns are % of max HP; the boss's huge HP would make them broken
 
+# Stances (ruleset 'durus' only; the base boss has no stance moves, so none of this fires).
+# A stance lasts STANCE turns including the one it is taken in (stance moves have priority 3,
+# so it is up before the player acts that turn). Each one only pays off against one plan,
+# and only for what the player does while it is up: it is a bet on who the player is.
+STANCE_NAMES = {"yansitma": "Yansıtma", "kirici": "Kırıcı", "gozcu": "Gözcü", "irade": "İrade"}
+GOZCU_FRACTION = 0.35     # Gözcü: a hero switching in voluntarily takes 35% of its max HP,
+#                           and the boss's resisted hits land at x1 (immunities still hold)
+IRADE_BLOCKS = ("kafa", "korku", "sersem", "donmus")   # İrade: mind effects + ATK/SPD drops
+# Kırıcı: the player's protects fail, and a blocked heal goes to the boss instead.
+
 REACTION_MULT = {"elektrosok": 2.0, "buhar": 0.5, "orman_yangini": 2.0, "tutulma": 1.5}
 REACTION_NAMES = {
     "elektrosok": "Elektroşok", "donma": "Donma", "buhar": "Buhar",
@@ -146,6 +156,8 @@ class Battle:
         self.tailwind = 0
         self.player_heal_block = 0
         self.spikes = 0
+        self.stance: str | None = None
+        self.stance_turns = 0
         self.player_switched_this_turn = False
 
         self.log: list[str] = []
@@ -341,6 +353,15 @@ class Battle:
             target = self.active_hero
         self._use_move(side, actor, target, move, intent)
 
+    def _breaker(self) -> str | None:
+        """Why the player's protects and heals fail right now, if they do (ruleset 'durus')."""
+        if self.stance == "kirici":
+            return "Kırıcı Duruş"
+        sd = self.data.boss.sudden_death_turn
+        if sd is not None and self.turn >= sd:
+            return "Tükeniş"
+        return None
+
     def _can_act(self, c: Combatant) -> bool:
         if c.status == "donmus":
             self.say(f"{c.name} donmuş, hareket edemiyor!")
@@ -362,6 +383,10 @@ class Battle:
     def _use_move(self, side: str, user: Combatant, target: Combatant, move: Move, intent: Intent):
         self.say(f"{user.name} → {move.name}!")
 
+        if move.category == "koruma" and side == "player" and self._breaker() is not None:
+            user.protect_streak = 0
+            self.say(f"{self._breaker()} korumayı kırdı!")
+            return
         if move.category == "koruma":
             chance = 0.5 ** user.protect_streak
             if self.rng.random() < chance:
@@ -424,6 +449,9 @@ class Battle:
                 self.say(f"{target.name} etkilenmedi!")
                 return False
             extra = 1.0
+            if side == "boss" and self.stance == "gozcu" and 0 < eff < 1:
+                extra /= eff
+                self.say("Gözcü Duruşu direnci okudu!")
             if (e := move.effect("punish_switch")) and side == "boss" and self.player_switched_this_turn:
                 extra *= e["multiplier"]
                 self.say("Tahmin tuttu! Gelen karaktere vurdu!")
@@ -528,7 +556,14 @@ class Battle:
     def _apply_self_effects(self, side: str, user: Combatant, move: Move):
         for e in move.effects:
             k = e["kind"]
-            if k == "stage" and e.get("target") == "self":
+            if k == "stage" and e.get("target") == "self" and side == "player" \
+                    and e["delta"] > 0 and self.stance == "yansitma":
+                if self.boss.change_stage(e["stat"], e["delta"]):
+                    self.say(f"Yansıtma Duruşu! {self.boss.name} güçlendirmeyi aldı: "
+                             f"{e['stat'].upper()} {e['delta']:+d}")
+                else:
+                    self.say("Yansıtma Duruşu güçlendirmeyi boşa çıkardı!")
+            elif k == "stage" and e.get("target") == "self":
                 if user.change_stage(e["stat"], e["delta"]):
                     self.say(f"{user.name} {e['stat'].upper()} {e['delta']:+d}")
             elif k == "heal":
@@ -562,6 +597,9 @@ class Battle:
             elif k == "spikes" and side == "boss":
                 self.spikes = e["turns"]
                 self.say("Sahaya dikenler serpildi!")
+            elif k == "stance" and side == "boss":
+                self.stance, self.stance_turns = e["stance"], e["turns"]
+                self.say(f"{user.name} {STANCE_NAMES[e['stance']]} Duruşu'na geçti.")
 
     def _apply_foe_effects(self, side: str, user: Combatant, target: Combatant, move: Move):
         for e in move.effects:
@@ -573,6 +611,10 @@ class Battle:
                 self._apply_mark(target, e["mark"])
             elif k == "stage" and e.get("target") == "foe":
                 if self.rng.random() >= e.get("chance", 1.0):
+                    continue
+                if target.is_boss and e["delta"] < 0 and self.stance == "irade" \
+                        and e["stat"] in ("atk", "spd"):
+                    self.say("İrade Duruşu! Zayıflatma işlemedi.")
                     continue
                 if target.change_stage(e["stat"], e["delta"]):
                     self.say(f"{target.name} {e['stat'].upper()} {e['delta']:+d}")
@@ -593,6 +635,9 @@ class Battle:
         if target.fainted or target.status is not None:
             return False
         if status == "donmus" and target.donmus_immune:
+            return False
+        if target.is_boss and self.stance == "irade" and status in IRADE_BLOCKS:
+            self.say(f"İrade Duruşu! {target.name} {STATUS_NAMES[status]} etkisine kapalı.")
             return False
         if target.is_boss:
             if status == "donmus":
@@ -628,6 +673,14 @@ class Battle:
         if side == "player" and self.player_heal_block:
             self.say("İyileşme engellendi!")
             return 0
+        if side == "player" and self._breaker() is not None:
+            self.say(f"{self._breaker()} iyileşmeyi engelledi!")
+            if self.stance == "kirici":
+                stolen = min(self.boss.max_hp - self.boss.hp, int(c.max_hp * fraction))
+                if stolen > 0:
+                    self.boss.hp += stolen
+                    self.say(f"{self.boss.name} çalınan şifayla {stolen} iyileşti.")
+            return 0
         if c.poison_blocks_heal and c.status == "zehir":
             self.say("Zehir iyileşmeyi engelliyor!")
             return 0
@@ -657,6 +710,12 @@ class Battle:
         if self.spikes:
             dmg = max(1, int(new.max_hp * SPIKES_FRACTION))
             self.say(f"{new.name} dikenlere bastı! (-{dmg})")
+            self._apply_damage(new, dmg, attacker=None)
+            if new.fainted:
+                return
+        if voluntary and self.stance == "gozcu":
+            dmg = max(1, int(new.max_hp * GOZCU_FRACTION))
+            self.say(f"Gözcü Duruşu! {new.name} sahaya girerken vuruldu! (-{dmg})")
             self._apply_damage(new, dmg, attacker=None)
             if new.fainted:
                 return
@@ -713,6 +772,11 @@ class Battle:
         for attr in ("shell_cooldown", "tailwind", "player_heal_block", "spikes"):
             if getattr(self, attr):
                 setattr(self, attr, getattr(self, attr) - 1)
+        if self.stance_turns:
+            self.stance_turns -= 1
+            if not self.stance_turns:
+                self.say(f"{STANCE_NAMES[self.stance]} Duruşu sona erdi.")
+                self.stance = None
 
         self._update_phase()
         self._check_faints()

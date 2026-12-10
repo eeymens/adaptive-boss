@@ -60,7 +60,9 @@ def observation_size(data, use_oracle: bool = False) -> int:
     hero = 1 + ns + nt + 3 + len(STATUSES) + 1 + len(MARKS) + 4
     bench = 2 * (1 + 1 + nt)
     glob = 5
-    return boss + hero + bench + glob + player_model.N_FEATURES + (len(ORACLE_CLASSES) if use_oracle else 0)
+    stance = len(data.stances) + 1 if data.stances else 0   # ruleset 'durus' only
+    return (boss + hero + bench + glob + stance + player_model.N_FEATURES
+            + (len(ORACLE_CLASSES) if use_oracle else 0))
 
 
 def oracle_features(player) -> np.ndarray:
@@ -128,6 +130,9 @@ def build_observation(b, data, *, use_player_model: bool = True, max_turns: int 
     # globals
     v += [b.player_energy / 10, b.tailwind / 3, b.player_heal_block / 3, b.spikes / 4,
           min(turn, max_turns) / max_turns]
+    # the boss's own stance (ruleset 'durus' only; absent in 'base', so its obs is unchanged)
+    if data.stances:
+        v += _onehot(b.stance, data.stances) + [b.stance_turns / 4]
     # player model (zeros in the ablation)
     pm = player_model.features(b) if use_player_model else np.zeros(player_model.N_FEATURES)
     parts = [np.asarray(v, dtype=np.float32), pm.astype(np.float32)]
