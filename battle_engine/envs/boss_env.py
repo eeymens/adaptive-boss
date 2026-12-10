@@ -21,7 +21,8 @@ import numpy as np
 from gymnasium import spaces
 
 from .. import player_model
-from ..bots import ARCHETYPES, MIXABLE, ArchetypeBot, MixedBot, SwitchingBot
+from ..bots import (ARCHETYPES, MIXABLE, ArchetypeBot, MixedBot, SwitchingBot,
+                    with_common_moveset)
 from ..data import load_data
 from ..engine import Battle
 from ..models import ShellChange, UseMove
@@ -187,9 +188,51 @@ def heldout_opponents() -> list[Opponent]:
     return nonstationary_opponents(HELD_OUT_PAIRS)
 
 
+# ---- Experiment 3 opponent pools ---------------------------------------------------
+# The same split as Experiment 2 (same HELD-OUT pairs), but every Experiment 3 bot plays a
+# random team with the common moveset (bots.with_common_moveset), so the strategy shows
+# only in how the moves are used. Names: "<archetype>_ortak", "switch3_A_B", "mix3_A_B".
+COMMON_SINGLE_WEIGHT = 0.5
+# Experiment 2 cut the own-team Sweeper to 1/16.5 of the training weight and 7 of 9 models
+# lost >= 70% to it. TRAIN3 gives it the share it had in Experiment 1 (1/8.5):
+# w / (17.5 + w) = 1 / 8.5  ->  w = 17.5 / 7.5.
+SWEEPER_OWN_TEAM_WEIGHT3 = 17.5 / 7.5
+
+
+def _common(make):
+    return lambda: with_common_moveset(make())
+
+
+def common_single_opponents() -> list[Opponent]:
+    return [Opponent(f"{a}_ortak", _common(ARCHETYPES[a]), None, COMMON_SINGLE_WEIGHT) for a in MIXABLE]
+
+
+def nonstationary3_opponents(pairs) -> list[Opponent]:
+    sw = [Opponent(f"switch3_{a}_{b}", _common(lambda a=a, b=b: SwitchingBot(a, b)), None,
+                   NONSTATIONARY_WEIGHT) for a, b in pairs]
+    mx = [Opponent(f"mix3_{a}_{b}", _common(lambda a=a, b=b: MixedBot(a, b, MIX_P)), None,
+                   NONSTATIONARY_WEIGHT) for a, b in pairs]
+    return sw + mx
+
+
+def train3_opponents() -> list[Opponent]:
+    """TRAIN3: the Experiment 1 pool (own Sweeper re-weighted to ~1/8.5 of the total), the 4
+    single archetypes with the common moveset and the 16 switching/mixed bots of the 8
+    training pairs with the common moveset."""
+    base = [Opponent(o.name, o.make_policy, o.team, SWEEPER_OWN_TEAM_WEIGHT3) if o.name == "supurucu"
+            else o for o in default_opponents()]
+    return base + common_single_opponents() + nonstationary3_opponents(TRAIN_PAIRS)
+
+
+def heldout3_opponents() -> list[Opponent]:
+    """HELD-OUT3: switching/mixed bots (common moveset) of the 4 held-out pairs."""
+    return nonstationary3_opponents(HELD_OUT_PAIRS)
+
+
 def opponent_pool(name: str) -> list[Opponent]:
     return {"default": default_opponents, "train": train_opponents,
-            "heldout": heldout_opponents}[name]()
+            "heldout": heldout_opponents, "train3": train3_opponents,
+            "heldout3": heldout3_opponents}[name]()
 
 
 class _ExternalBoss:

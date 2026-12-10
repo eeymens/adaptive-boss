@@ -268,3 +268,42 @@ class MixedBot(_TwoArchetypeBot):
         # The per-turn draw happens inside choose(), after the boss has observed, so the
         # best a perfect observer can know is the mixture itself.
         return {self.a: self.p, self.b: 1.0 - self.p}
+
+
+# ---- Experiment 3: common moveset ----------------------------------------------
+# With random teams the archetype bots of Experiment 2 could only play their plan on
+# 6-34% of turns: a team without a protect, set-up or status move simply cannot show it.
+# Experiment 3 gives every hero the SAME utility block, so every archetype can play its
+# plan with any team, and neither the team nor the moves give the strategy away; only how
+# the moves are used does. Each hero keeps its own damaging moves (a function of the hero
+# alone, which the observation already shows), so damage and type matchups stay as in the
+# game. Passed to the engine only through Battle(movesets=...); data and rules untouched.
+
+COMMON_UTILITY = (
+    "kalkan",          # protect (typeless)          -> duvar
+    "guc_topla",       # ATK +2                      -> supurucu
+    "sifa_isigi",      # heal 40%                    -> duvar
+    "toksin",          # poison (100%)               -> duvar
+    "paslandir",       # foe DEF -1                  -> duvar
+    "kafa_karistir",   # confusion (100%)            -> kontrol
+    "korkut",          # fear (100%)                 -> kontrol
+)
+# pivot needs no move: its plan is the Switch action, which every team has.
+
+
+def common_moveset(data, hero_id: str) -> list[str]:
+    """The hero's own damaging moves followed by the shared utility block."""
+    own = [m for m in data.species[hero_id].moves if data.moves[m].is_damaging]
+    return own + [m for m in COMMON_UTILITY if m not in own]
+
+
+def common_movesets(data=None) -> dict:
+    from .data import load_data
+    data = data or load_data()
+    return {sid: common_moveset(data, sid) for sid in data.species}
+
+
+def with_common_moveset(bot):
+    """Give a bot instance the common moveset (the env and evaluation read `.movesets`)."""
+    bot.movesets = common_movesets()
+    return bot
