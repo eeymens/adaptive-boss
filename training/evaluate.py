@@ -109,12 +109,16 @@ def main():
                     help="rebuild the tables from an existing results/eval_raw.csv")
     ap.add_argument("--exp2", action="store_true", help="Experiment 2 evaluation (see below)")
     ap.add_argument("--exp3", action="store_true", help="Experiment 3 evaluation (see below)")
+    ap.add_argument("--exp4", action="store_true",
+                    help="Experiment 4: as --exp3, ruleset 'durus', models/exp4_*")
     ap.add_argument("--workers", type=int, default=1, help="--exp2/--exp3: parallel bosses")
     args = ap.parse_args()
     if args.exp2:
         return main_exp2(args)
     if args.exp3:
         return main_exp3(args)
+    if args.exp4:
+        return main_exp3(args, prefix="exp4", ruleset="durus")
     data = load_data()
     out = ROOT / "results"
     out.mkdir(exist_ok=True)
@@ -517,7 +521,7 @@ EXP3_HELDOUT = ([f"switch3_{a}_{b}" for a, b in HELD_OUT_PAIRS]
                 + [f"mix3_{a}_{b}" for a, b in HELD_OUT_PAIRS])
 EXP3_OPPONENTS = OPPONENTS + COMMON_SINGLES + EXP3_SWITCH + EXP3_MIX + EXP3_HELDOUT
 EXP3_GROUPS = ("old", "single", "switching", "mixed", "held-out")
-EXP3_LABELS = ("Greedy", "Counter", "RL-off", "RL-oracle")
+EXP3_LABELS = ("Greedy", "Counter", "Heavy", "StanceOracle", "RL-off", "RL-oracle")
 
 
 def group_of3(name: str) -> str:
@@ -534,10 +538,12 @@ def group_of3(name: str) -> str:
     return ""
 
 
-def _exp3_bosses(models_dir: Path):
+def _exp3_bosses(models_dir: Path, prefix: str = "exp3"):
     out = [("Greedy", "", "", ("greedy", None)), ("Counter", "", "", ("counter", None))]
-    for p in sorted(models_dir.glob("exp3_*_s*.zip")):
-        m = re.match(r"exp3_(off|oracle)_s(\d+)$", p.stem)
+    if prefix == "exp4":   # scripted references for the stance rules (training/exp4_checks.py)
+        out += [("Heavy", "", "", ("heavy", None)), ("StanceOracle", "", "", ("stance_oracle", None))]
+    for p in sorted(models_dir.glob(f"{prefix}_*_s*.zip")):
+        m = re.match(rf"{prefix}_(off|oracle)_s(\d+)$", p.stem)
         if m:
             out.append((f"RL-{m.group(1)}", m.group(1), m.group(2), ("model", str(p))))
     return out
@@ -549,20 +555,24 @@ def _make_boss3(spec, variant):
         return GreedyBoss()
     if kind == "counter":
         return CounterBoss()
+    if kind in ("heavy", "stance_oracle"):
+        from training.exp4_checks import BOSSES
+        return BOSSES["Heavy" if kind == "heavy" else "Oracle"]()
     return TrainedBoss(path, use_player_model=False, use_oracle=variant == "oracle")
 
 
 def _eval_one3(job):
-    label, variant, seed, spec, n, opponents = job
+    label, variant, seed, spec, n, opponents, ruleset = job
     import torch
     torch.set_num_threads(1)
-    data = load_data()
+    data = load_data(ruleset)
     opps = {o.name: o for o in train3_opponents() + heldout3_opponents()}
-    boss = _make_boss3(spec, variant)
+    model = _make_boss3(spec, variant) if spec[0] == "model" else None   # load a model once
     raw, turn_rows = [], collections.Counter()
     for name in opponents:
         res, turns = collections.Counter(), []
         for i in range(n):
+            boss = model or _make_boss3(spec, variant)   # scripted bosses: fresh per battle
             w, t, trace, sw = play_traced(boss, opps[name], SEED_BASE + i, data)
             res[w] += 1
             turns.append(t)
@@ -580,28 +590,28 @@ def _eval_one3(job):
     return raw, turns_out
 
 
-def main_exp3(args):
+def main_exp3(args, prefix: str = "exp3", ruleset: str = "base"):
     import multiprocessing as mp
 
     out = ROOT / "results"
     if not args.summarize_only:
-        jobs = [(label, var, seed, spec, args.n, EXP3_OPPONENTS)
-                for label, var, seed, spec in _exp3_bosses(ROOT / args.models)]
+        jobs = [(label, var, seed, spec, args.n, EXP3_OPPONENTS, ruleset)
+                for label, var, seed, spec in _exp3_bosses(ROOT / args.models, prefix)]
         if args.workers > 1:
             with mp.get_context("fork").Pool(args.workers) as pool:
                 results = pool.map(_eval_one3, jobs, chunksize=1)
         else:
             results = [_eval_one3(j) for j in jobs]
-        write_csv(out / "exp3_eval_raw.csv", [r for raw, _ in results for r in raw])
-        write_csv(out / "exp3_turn_actions.csv", [r for _, t in results for r in t])
+        write_csv(out / f"{prefix}_eval_raw.csv", [r for raw, _ in results for r in raw])
+        write_csv(out / f"{prefix}_turn_actions.csv", [r for _, t in results for r in t])
     import pandas as pd
-    raw = pd.read_csv(out / "exp3_eval_raw.csv", dtype={"seed": str}, keep_default_na=False)
-    turns = pd.read_csv(out / "exp3_turn_actions.csv", dtype={"seed": str, "rel_turn": str},
+    raw = pd.read_csv(out / f"{prefix}_eval_raw.csv", dtype={"seed": str}, keep_default_na=False)
+    turns = pd.read_csv(out / f"{prefix}_turn_actions.csv", dtype={"seed": str, "rel_turn": str},
                         keep_default_na=False)
-    summarize_exp3(raw, turns, out)
+    summarize_exp3(raw, turns, out, prefix)
 
 
-def summarize_exp3(raw, turns, out):
+def summarize_exp3(raw, turns, out, prefix):
     import pandas as pd
     labels = [b for b in EXP3_LABELS if (raw.boss == b).any()]
 
@@ -623,15 +633,15 @@ def summarize_exp3(raw, turns, out):
                                   turns_mean=s.mean_turns.mean()))
             per_seed = raw[(raw.boss == b) & raw.opponent.isin(names)].groupby("seed").player_win.mean()
             md.append(f"| {b} | " + " | ".join(cells) + f" | **{_fmt(per_seed, [0])[:-6]}** |")
-    write_csv(out / "exp3_eval_table.csv", table)
-    (out / "exp3_eval_table.md").write_text(
+    write_csv(out / f"{prefix}_eval_table.csv", table)
+    (out / f"{prefix}_eval_table.md").write_text(
         "Player win rate (mean±std over training seeds) / mean turns, 400 battles per cell. "
         "Lower = stronger boss.\n" + "\n".join(md) + "\n")
 
     # ---- 2. group means and oracle - off -------------------------------------------------
     gm = (raw[raw.group.isin(EXP3_GROUPS)].groupby(["boss", "seed", "group"]).player_win.mean() * 100
           ).reset_index()
-    write_csv(out / "exp3_group_means.csv", gm.to_dict("records"))
+    write_csv(out / f"{prefix}_group_means.csv", gm.to_dict("records"))
     eff, md = [], ["| Group | RL-oracle | RL-off | oracle − off (pp) | 95% CI (Welch t) |",
                    "|---|---|---|---|---|"]
     for g in EXP3_GROUPS + ("nonstationary", "all"):
@@ -651,15 +661,15 @@ def summarize_exp3(raw, turns, out):
                         off_std=b.std(ddof=1), diff=d, ci_low=lo, ci_high=hi))
         md.append(f"| {g} | {a.mean():.1f}±{a.std(ddof=1):.1f} | {b.mean():.1f}±{b.std(ddof=1):.1f} | "
                   f"{d:+.1f} | [{lo:+.1f}, {hi:+.1f}] |")
-    write_csv(out / "exp3_effects.csv", eff)
-    (out / "exp3_effects.md").write_text(
+    write_csv(out / f"{prefix}_effects.csv", eff)
+    (out / f"{prefix}_effects.md").write_text(
         "Player win rate (pp), group mean per training seed, then mean±std over seeds. "
         "Negative = the oracle boss is stronger. nonstationary = switching + mixed + held-out "
         "(seed means over the 24 opponents).\n\n" + "\n".join(md) + "\n")
 
     # ---- 3. regression on the old 7 vs Experiment 1/2 models ------------------------------
     prev_path = out / "exp2_eval_raw.csv"
-    if prev_path.exists():
+    if prev_path.exists() and prefix == "exp3":   # other rulesets are not comparable
         prev = pd.read_csv(prev_path, dtype={"seed": str}, keep_default_na=False)
         prev = prev[prev.opponent.isin(OPPONENTS) & prev.boss.isin(("v1-off", "v1-on", "RL-off", "RL-on",
                                                                      "RL-oracle"))].copy()
@@ -685,8 +695,8 @@ def summarize_exp3(raw, turns, out):
             f"{b} {sup(b)}/{both[both.boss == b].seed.nunique()}"
             for b in ("v1-off", "v1-on", "exp2-off", "exp2-on", "exp2-oracle", "exp3-off", "exp3-oracle")
             if (both.boss == b).any())]
-        write_csv(out / "exp3_regression.csv", rows)
-        (out / "exp3_regression.md").write_text(
+        write_csv(out / f"{prefix}_regression.csv", rows)
+        (out / f"{prefix}_regression.md").write_text(
             "Player win rate (%) on the 7 Experiment 1 opponents, mean±std over training seeds, "
             "400 battles per cell, same seeds/teams in every row.\n\n" + "\n".join(md) + "\n")
 
@@ -704,11 +714,11 @@ def summarize_exp3(raw, turns, out):
         for o in COMMON_SINGLES:
             rec[f"top_vs_{o[:-6]}"] = " ".join(f"{k}:{v:.2f}" for k, v in d[o].nlargest(3).items())
         rows.append(rec)
-    write_csv(out / "exp3_boss_archetype_tv.csv", rows)
+    write_csv(out / f"{prefix}_boss_archetype_tv.csv", rows)
 
     # ---- 5. adaptation speed --------------------------------------------------------------
     adaptation(turns, out, singles=COMMON_SINGLES, single_suffix="_ortak", train_switch=EXP3_SWITCH,
-               heldout=EXP3_HELDOUT, filename="exp3_adaptation.csv")
+               heldout=EXP3_HELDOUT, filename=f"{prefix}_adaptation.csv")
 
 
 if __name__ == "__main__":

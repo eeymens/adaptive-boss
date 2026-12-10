@@ -31,6 +31,7 @@ from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
+from battle_engine.data import load_data
 from battle_engine.envs import BossEnv, default_opponents, opponent_pool
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -51,11 +52,11 @@ EVAL_SEED_BASE = 1_000_000  # evaluation battles use seeds never drawn on purpos
 
 
 def make_env(use_player_model: bool, seed: int, rank: int, pool: str = "default",
-             use_oracle: bool = False):
+             use_oracle: bool = False, ruleset: str = "base"):
     def _init():
         # BossEnv directly (not gym.make) so action_masks() stays reachable.
         env = Monitor(BossEnv(opponent_pool(pool), use_player_model=use_player_model,
-                              use_oracle=use_oracle))
+                              use_oracle=use_oracle, data=load_data(ruleset)))
         env.reset(seed=seed * 1000 + rank)
         return env
     return _init
@@ -63,11 +64,12 @@ def make_env(use_player_model: bool, seed: int, rank: int, pool: str = "default"
 
 def evaluate_policy(model, use_player_model: bool, n_per_opponent: int = 50,
                     opponents=None, seed_base: int = EVAL_SEED_BASE, deterministic: bool = True,
-                    pool=None, use_oracle: bool = False):
+                    pool=None, use_oracle: bool = False, ruleset: str = "base"):
     """Deterministic, masked play against each opponent. Returns a list of dict rows.
     `pool` is a list of Opponent (default: the default pool); `opponents` names a subset."""
     pool = pool or default_opponents()
-    env = BossEnv(pool, use_player_model=use_player_model, use_oracle=use_oracle)
+    env = BossEnv(pool, use_player_model=use_player_model, use_oracle=use_oracle,
+                  data=load_data(ruleset))
     opponents = opponents or [o.name for o in pool]
     rows = []
     for name in opponents:
@@ -95,8 +97,9 @@ def evaluate_policy(model, use_player_model: bool, n_per_opponent: int = 50,
 
 class PeriodicEval(BaseCallback):
     def __init__(self, every: int, n_per_opponent: int, use_player_model: bool, csv_path: Path,
-                 pool=None, use_oracle: bool = False, groups=None):
+                 pool=None, use_oracle: bool = False, groups=None, ruleset: str = "base"):
         super().__init__()
+        self.ruleset = ruleset
         self.every, self.n = every, n_per_opponent
         self.use_player_model = use_player_model
         self.pool, self.use_oracle = pool, use_oracle
@@ -107,7 +110,7 @@ class PeriodicEval(BaseCallback):
 
     def _run(self):
         rows = evaluate_policy(self.model, self.use_player_model, self.n, pool=self.pool,
-                               use_oracle=self.use_oracle)
+                               use_oracle=self.use_oracle, ruleset=self.ruleset)
         for r in rows:
             r["group"] = self.groups.get(r["opponent"], "")
         new = not self.csv_path.exists()
@@ -152,6 +155,9 @@ def main():
                     help="Experiment 3: --variant off|oracle on the TRAIN3 pool (common-moveset "
                          "bots). Both variants get zeros for the player model, so oracle - off "
                          "isolates the oracle input. -> models/exp3_<variant>_s<seed>.zip")
+    ap.add_argument("--exp4", action="store_true",
+                    help="Experiment 4: as --exp3 but with the stance rules (ruleset 'durus') "
+                         "-> models/exp4_<variant>_s<seed>.zip")
     ap.add_argument("--pool", choices=("default", "train", "train3"), default=None)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--steps", type=int, default=1_000_000)
@@ -162,12 +168,13 @@ def main():
     args = ap.parse_args()
 
     use_oracle = args.variant == "oracle"
-    if args.exp3:
+    ruleset = "durus" if args.exp4 else "base"
+    if args.exp3 or args.exp4:
         if args.variant not in ("off", "oracle"):
-            ap.error("--exp3 needs --variant off or oracle")
+            ap.error("--exp3/--exp4 need --variant off or oracle")
         use_pm = False
         pool = args.pool or "train3"
-        name = args.out or f"exp3_{args.variant}_s{args.seed}"
+        name = args.out or f"{'exp4' if args.exp4 else 'exp3'}_{args.variant}_s{args.seed}"
     elif args.variant:
         use_pm = args.variant in ("on", "oracle")
         pool = args.pool or "train"
@@ -189,13 +196,13 @@ def main():
         (ROOT / d).mkdir(parents=True, exist_ok=True)
 
     torch.set_num_threads(1)
-    fns = [make_env(use_pm, args.seed, i, pool, use_oracle) for i in range(args.n_envs)]
+    fns = [make_env(use_pm, args.seed, i, pool, use_oracle, ruleset) for i in range(args.n_envs)]
     venv = SubprocVecEnv(fns, start_method="fork") if args.n_envs > 1 else DummyVecEnv(fns)
 
     model = MaskablePPO("MlpPolicy", venv, seed=args.seed, verbose=0, device="cpu",
                         tensorboard_log=str(ROOT / "runs"), **HYPERPARAMS)
     cb = PeriodicEval(args.eval_every, args.eval_n, use_pm, ROOT / "results/curves" / f"{name}.csv",
-                      pool=eval_pool, use_oracle=use_oracle, groups=groups)
+                      pool=eval_pool, use_oracle=use_oracle, groups=groups, ruleset=ruleset)
     t0 = time.time()
     model.learn(total_timesteps=args.steps, callback=cb, tb_log_name=name, reset_num_timesteps=True)
     model.save(ROOT / "models" / f"{name}.zip")

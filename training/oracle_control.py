@@ -57,7 +57,7 @@ class _RelabelBoss:
 
 
 def _job(args):
-    path, seed, mode, n, exp3 = args
+    path, seed, mode, n, exp3, ruleset = args
     import torch
 
     from battle_engine.data import load_data
@@ -65,7 +65,7 @@ def _job(args):
                                     train_opponents)
     from battle_engine.policies import TrainedBoss
     torch.set_num_threads(1)
-    data = load_data()
+    data = load_data(ruleset)
     if exp3:
         opps = {o.name: o for o in train3_opponents() + heldout3_opponents()}
         names, grp = EXP3_SWITCH + EXP3_MIX + EXP3_HELDOUT, group_of3
@@ -88,12 +88,14 @@ def main():
     ap.add_argument("--n", type=int, default=400)
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--exp3", action="store_true")
+    ap.add_argument("--exp4", action="store_true", help="as --exp3, stance rules, models/exp4_*")
     args = ap.parse_args()
-    tag = "exp3" if args.exp3 else "exp2"
+    tag = "exp4" if args.exp4 else "exp3" if args.exp3 else "exp2"
+    ruleset = "durus" if args.exp4 else "base"
     jobs = []
     for p in sorted((ROOT / "models").glob(f"{tag}_oracle_s*.zip")):
         seed = re.search(r"_s(\d+)$", p.stem).group(1)
-        jobs += [(str(p), seed, m, args.n, args.exp3) for m in CONDITIONS]
+        jobs += [(str(p), seed, m, args.n, args.exp3 or args.exp4, ruleset) for m in CONDITIONS]
     with mp.get_context("fork").Pool(args.workers) as pool:
         rows = [r for rs in pool.map(_job, jobs, chunksize=1) for r in rs]
     out = ROOT / "results"
@@ -102,7 +104,7 @@ def main():
     import pandas as pd
     d = pd.DataFrame(rows)
     gm = d.groupby(["condition", "seed", "group"]).player_win.mean().mul(100).reset_index()
-    paired = tag == "exp3"
+    paired = tag in ("exp3", "exp4")
     head = "| Group | true | swapped | frozen_a | swapped − true [95% CI] | frozen_a − true [95% CI] |"
     if paired:
         head += " swapped − true, paired [95% CI] | frozen_a − true, paired [95% CI] |"

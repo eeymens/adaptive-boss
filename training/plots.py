@@ -14,6 +14,7 @@ Experiment 3 (when results/exp3_* exist):
 results/exp3_learning_curves.png   boss win rate during training, TRAIN3 vs HELD-OUT3, off/oracle
 results/exp3_groups.png            player win rate per opponent group, off/oracle (+ scripted)
 results/exp3_adaptation.png        TV distance to the "against B" distribution after the switch
+Experiment 4 (stance rules): the same three figures as results/exp4_*.png
 """
 from __future__ import annotations
 
@@ -201,13 +202,13 @@ def exp2_adaptation():
 EXP3 = (("off", "RL-off", ORANGE), ("oracle", "RL-oracle (true strategy)", AQUA))
 
 
-def exp3_learning_curves():
+def exp3_learning_curves(prefix="exp3"):
     fig, axes = plt.subplots(1, 2, figsize=(10, 4.0), dpi=150, sharey=True)
     for ax, (title, held) in zip(axes, (("TRAIN3 pool (all training opponents)", False),
                                         ("HELD-OUT3 pairs (8 opponents)", True))):
         for v, name, col in EXP3:
             curves = []
-            for f in sorted((RES / "curves").glob(f"exp3_{v}_s*.csv")):
+            for f in sorted((RES / "curves").glob(f"{prefix}_{v}_s*.csv")):
                 d = pd.read_csv(f, keep_default_na=False)
                 d = d[d.group == "held-out"] if held else d[d.group != "held-out"]
                 c = d.groupby("step")["boss_win"].mean() * 100
@@ -222,15 +223,15 @@ def exp3_learning_curves():
         _style(ax)
     axes[0].set_ylabel("boss win rate, %", color=TEXT2)
     axes[1].legend(frameon=False, fontsize=8.5, labelcolor=TEXT, loc="lower right")
-    fig.suptitle("Experiment 3 learning curves (thin lines: seeds; 50 battles per opponent per eval)",
+    fig.suptitle(f"Experiment {prefix[-1]} learning curves (thin lines: seeds; 50 battles per opponent per eval)",
                  color=TEXT, fontsize=11, x=0.01, ha="left")
     fig.tight_layout()
-    fig.savefig(RES / "exp3_learning_curves.png")
+    fig.savefig(RES / f"{prefix}_learning_curves.png")
     plt.close(fig)
 
 
-def exp3_groups():
-    gm = pd.read_csv(RES / "exp3_group_means.csv", dtype={"seed": str})
+def exp3_groups(prefix="exp3"):
+    gm = pd.read_csv(RES / f"{prefix}_group_means.csv", dtype={"seed": str})
     groups = ["old", "single", "switching", "mixed", "held-out"]
     x = np.arange(len(groups))
     w = 0.36
@@ -245,25 +246,29 @@ def exp3_groups():
         for px, val in zip(pos, mean):   # inside the bar foot, clear of the error bars
             ax.text(px, 1.5, f"{val:.1f}", ha="center", va="bottom", fontsize=7.5, color="white",
                     fontweight="bold")
-    for b, marker in (("Greedy", "_"), ("Counter", "x")):
+    refs = (("Greedy", "_"), ("Counter", "x")) if prefix == "exp3" else \
+        (("Greedy", "_"), ("Heavy", "x"), ("StanceOracle", "^"))
+    for b, marker in refs:
         s = gm[gm.boss == b].groupby("group").player_win.mean().reindex(groups)
+        name = {"StanceOracle": "scripted oracle (right stance from turn 1)",
+                "Heavy": "Heavy (scripted, no stances)"}.get(b, f"{b}Boss")
         ax.scatter(x, s, marker=marker, s=120 if marker == "_" else 36, color=TEXT, linewidths=2,
-                   zorder=5, label=f"{b}Boss")
+                   zorder=5, label=name)
     ax.set_xticks(x, ["old 7", "single archetype", "switching (train)", "mixed (train)", "held-out pairs"])
     ax.set_ylabel("player win rate, % (lower = stronger boss)", color=TEXT2)
     ax.set_ylim(0, 100)
-    ax.set_title("Experiment 3: player win rate per opponent group, 400 battles per opponent",
+    ax.set_title(f"Experiment {prefix[-1]}: player win rate per opponent group, 400 battles per opponent",
                  color=TEXT, fontsize=11, loc="left")
     _style(ax)
     ax.legend(frameon=False, fontsize=8, labelcolor=TEXT, ncol=2, loc="upper center",
               bbox_to_anchor=(0.5, -0.12))
     fig.tight_layout()
-    fig.savefig(RES / "exp3_groups.png")
+    fig.savefig(RES / f"{prefix}_groups.png")
     plt.close(fig)
 
 
-def exp3_adaptation():
-    a = pd.read_csv(RES / "exp3_adaptation.csv", dtype={"seed": str})
+def exp3_adaptation(prefix="exp3"):
+    a = pd.read_csv(RES / f"{prefix}_adaptation.csv", dtype={"seed": str})
     fig, axes = plt.subplots(1, 2, figsize=(10, 4.6), dpi=150, sharey=True)
     for ax, subset in zip(axes, ("train", "held-out")):
         d = a[a.subset == subset]
@@ -283,10 +288,10 @@ def exp3_adaptation():
     axes[0].set_ylabel("total variation distance of boss actions", color=TEXT2)
     h, lab = axes[0].get_legend_handles_labels()
     fig.legend(h, lab, frameon=False, fontsize=8, labelcolor=TEXT, loc="lower center", ncol=3)
-    fig.suptitle("Experiment 3: adaptation after a strategy switch (mean over seeds)",
+    fig.suptitle(f"Experiment {prefix[-1]}: adaptation after a strategy switch (mean over seeds)",
                  color=TEXT, fontsize=11, x=0.01, ha="left")
     fig.tight_layout(rect=(0, 0.12, 1, 1))
-    fig.savefig(RES / "exp3_adaptation.png")
+    fig.savefig(RES / f"{prefix}_adaptation.png")
     plt.close(fig)
 
 
@@ -306,3 +311,9 @@ if __name__ == "__main__":
         exp3_groups()
     if (RES / "exp3_adaptation.csv").exists():
         exp3_adaptation()
+    if any((RES / "curves").glob("exp4_*_s*.csv")):
+        exp3_learning_curves("exp4")
+    if (RES / "exp4_group_means.csv").exists():
+        exp3_groups("exp4")
+    if (RES / "exp4_adaptation.csv").exists():
+        exp3_adaptation("exp4")
